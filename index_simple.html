@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>DreamScope</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    font-family: -apple-system, system-ui, "PingFang SC", sans-serif;
+    background: radial-gradient(circle at 50% 0%, #1a1f3a, #0a0b14); color: #e8e8f0;
+  }
+  .wrap { width: min(640px, 92vw); padding: 56px 0 80px; }
+  h1 { font-weight: 600; letter-spacing: 2px; text-align: center; margin-bottom: 4px; }
+  .sub { text-align: center; opacity: .55; margin-top: 0; font-size: 14px; }
+  textarea {
+    width: 100%; min-height: 120px; resize: vertical; margin-top: 12px;
+    padding: 14px 16px; border-radius: 14px; border: 1px solid #2a2f4a;
+    background: #12152a; color: #e8e8f0; font-size: 15px; line-height: 1.6; outline: none;
+  }
+  textarea:focus { border-color: #6a7cff; }
+  button {
+    margin-top: 14px; width: 100%; padding: 14px; border: none; border-radius: 14px;
+    background: linear-gradient(90deg, #6a7cff, #a86cff); color: #fff;
+    font-size: 16px; font-weight: 600; cursor: pointer;
+  }
+  button:disabled { opacity: .5; cursor: default; }
+  .hint { text-align: center; font-size: 12px; opacity: .4; margin-top: 8px; }
+  .status { text-align: center; margin-top: 20px; min-height: 22px; opacity: .85; font-size: 14px; }
+  .result { margin-top: 22px; text-align: center; }
+  .result img { width: 100%; max-width: 512px; border-radius: 18px; box-shadow: 0 12px 40px rgba(0,0,0,.55); }
+  .badge {
+    display: inline-block; margin-bottom: 12px; padding: 5px 14px; border-radius: 999px;
+    background: #1e2440; font-size: 13px; opacity: .9;
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>DreamScope</h1>
+    <p class="sub">写下你的梦，让它生成一幅底图</p>
+    <textarea id="dream" placeholder="描述你的梦…例如：我在一片漂浮的森林里，鲸鱼在云上游过"></textarea>
+    <button id="go">生成底图</button>
+    <p class="hint">⌘/Ctrl + Enter 也可生成</p>
+    <div class="status" id="status"></div>
+    <div class="result" id="result"></div>
+  </div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const styleNames = { realistic: "写实", romantic: "浪漫渲染", lineart: "抽象线稿" };
+
+  async function generate() {
+    const dream = $("dream").value.trim();
+    if (!dream) { $("status").textContent = "先写点梦境吧～"; return; }
+    $("go").disabled = true;
+    $("status").textContent = "正在抽取风格、生成底图…（约 10–30 秒）";
+    $("result").innerHTML = "";
+    try {
+      const r = await fetch("/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dream }),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || "生成失败");
+      $("status").textContent = "";
+      const label = styleNames[data.style] || data.style;
+      $("result").innerHTML =
+        `<div class="badge">本次风格：${label}</div><br>` +
+        `<img id="baseImage" src="${data.image}" alt="dream base image" />`;
+      // 暂存底图，供下一步接入万花筒的 setBoth(img) 使用
+      window.__lastBaseImage = data.image;
+    } catch (e) {
+      $("status").textContent = "出错了：" + e.message;
+    } finally {
+      $("go").disabled = false;
+    }
+  }
+
+  $("go").addEventListener("click", generate);
+  $("dream").addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") generate();
+  });
+</script>
+</body>
+</html>

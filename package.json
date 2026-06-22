@@ -1,0 +1,16 @@
+{
+  "name": "dreamscope",
+  "version": "1.0.0",
+  "description": "DreamScope — dream text to base image, later fed into a kaleidoscope shader",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.2.1",
+    "openai": "^6.44.0",
+    "undici": "^8.5.0"
+  }
+}

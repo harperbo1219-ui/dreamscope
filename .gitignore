@@ -1,0 +1,11 @@
+# 密钥文件，绝不上传
+config.env
+
+# 依赖与缓存
+node_modules/
+*.log
+
+# 临时/系统文件
+_*.mjs
+.DS_Store
+.claude/
