@@ -47,6 +47,28 @@
   .gen-bar #bGen{white-space:nowrap;background:var(--accent);color:#15131f;border-color:var(--accent);font-weight:700}
   .gen-bar #bGen:disabled{opacity:.5;cursor:default}
   .genstatus{font-size:12px;color:var(--mut);letter-spacing:.06em;min-height:16px;text-align:center}
+  .gallery-head{width:min(92vw,720px);display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--mut);letter-spacing:.14em;text-transform:uppercase;margin-top:10px}
+  .gallery-head button{background:transparent;border:1px solid var(--line);color:var(--mut);border-radius:999px;padding:4px 12px;font:inherit;font-size:11px;cursor:pointer}
+  .gallery-head button:hover{border-color:var(--accent);color:#fff}
+  .gallery{width:min(92vw,720px);display:flex;flex-direction:column;gap:14px}
+  .gal-cluster-head{font-size:11px;color:var(--accent);letter-spacing:.08em;margin:0 0 6px;opacity:.92}
+  .gal-cluster-items{display:flex;flex-wrap:wrap;gap:12px}
+  .gal-tags{margin-top:5px;display:flex;flex-wrap:wrap;gap:4px}
+  .gal-tag{font-size:10px;color:var(--mut);background:#1e2440;border-radius:6px;padding:1px 6px}
+  .gal-date{margin-top:5px;font-size:10px;color:var(--mut);opacity:.7;letter-spacing:.03em}
+  .gal-series{position:absolute;left:5px;top:5px;font-size:9px;color:#15131f;background:var(--accent);border-radius:6px;padding:1px 6px;font-weight:700}
+  .gal-card{position:relative;width:150px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px}
+  .gal-del{position:absolute;right:5px;top:5px;z-index:4;width:18px;height:18px;line-height:15px;text-align:center;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;border:none;cursor:pointer;font-size:13px;opacity:0;transition:opacity .15s}
+  .gal-card:hover .gal-del{opacity:1}
+  .gal-stack{display:flex;align-items:flex-start}
+  .gal-stack .gal-card{margin-left:-95px;box-shadow:-8px 0 16px rgba(0,0,0,.5);transition:margin-left .2s}
+  .gal-stack .gal-card:first-child{margin-left:0}
+  .gal-stack:hover .gal-card{margin-left:8px}
+  .gal-stack:hover .gal-card:first-child{margin-left:0}
+  .gal-imgs{position:relative;width:100%;aspect-ratio:1/1;border-radius:8px;overflow:hidden;background:#0d0e14}
+  .gal-imgs img{width:100%;height:100%;object-fit:cover;display:block}
+  .gal-imgs .gal-kale{position:absolute;right:5px;bottom:5px;width:48%;height:48%;border-radius:50%;border:1px solid var(--line);background:transparent;object-fit:contain}
+  .gal-dream{margin-top:7px;font-size:11px;line-height:1.45;color:var(--ink);max-height:48px;overflow:hidden}
 </style>
 </head>
 <body>
@@ -54,6 +76,7 @@
 
   <div class="gen-bar">
     <textarea id="dream" placeholder="描述你的梦…例如：黄昏的海边，一只猫坐在旧木船上看星星"></textarea>
+    <button id="bMic" title="点一下开始说，再点一下停止">🎤 说</button>
     <button id="bGen">✦ 生成并展开</button>
   </div>
   <div class="genstatus" id="genStatus">写下梦境，点「生成并展开」——左边是 AI 原图，右边自动展开成万花筒</div>
@@ -67,194 +90,24 @@
     <label class="btn">＋ 载入底图<input type="file" id="file" accept="image/*"></label>
     <button id="bRand">随机测试底图</button>
     <button id="bPause">⏸ 暂停动画</button>
-  </div>
-  <div class="filter-bar">
-    <button class="filter-btn active" data-filter="0">Soft｜柔和梦</button>
-    <button class="filter-btn" data-filter="1">Bubble｜泡泡梦</button>
-    <button class="filter-btn" data-filter="2">Night｜夜晚梦</button>
-    <button class="filter-btn" data-filter="3">还原</button>
+    <button id="bSave">💾 收藏</button>
+    <button id="bContinue" style="display:none">🧵 继续这个梦</button>
   </div>
   <div class="hint">也可以把图片<b>拖到右边圆盘</b>里，或点「载入底图」手动换图 · 在圆盘上<b>左右拖动 = 旋转万花筒</b></div>
+
+  <div class="gallery-head" id="galHead" style="display:none">我的收藏 <button id="bRelabel" title="用统一词表给全部收藏重新打标签并聚类">重新打标签</button> <button id="bClearGal" title="清空全部收藏">清空</button></div>
+  <div class="gallery" id="gallery"></div>
  
+<script src="kaleido.js"></script>
 <script>
-const VERT = `
-attribute vec2 p; varying vec2 v_uv;
-void main(){ v_uv = p*0.5+0.5; gl_Position = vec4(p,0.0,1.0); }`;
+
  
 // ===== 具象优先的图片万花筒：保留底图轮廓，用真实镜像切片制造晶体感 =====
-const FRAG = `
-precision highp float;
-uniform sampler2D u_image;
-uniform vec2 u_resolution;
-uniform vec2 u_image_size;
-uniform float u_rotation;
-uniform float u_shader_on;
-uniform float u_time;
-uniform float u_filter_mode;
-varying vec2 v_uv;
-const float PI = 3.141592653589793;
-mat2 rotate2d(float angle){ float s=sin(angle),c=cos(angle); return mat2(c,-s,s,c); }
-vec2 coverUv(vec2 uv, vec2 resolution, vec2 imageSize){
-  float screenAspect = resolution.x / resolution.y;
-  float imageAspect = imageSize.x / imageSize.y;
-  vec2 scale = imageAspect > screenAspect ? vec2(screenAspect/imageAspect,1.0) : vec2(1.0,imageAspect/screenAspect);
-  return (uv-0.5)*scale+0.5;
-}
-vec2 safeUv(vec2 uv){ return clamp(uv, vec2(0.001), vec2(0.999)); }
-vec3 saturateColor(vec3 color, float amount){
-  float luma=dot(color,vec3(0.299,0.587,0.114));
-  return mix(vec3(luma),color,amount);
-}
-float hash21(vec2 p){
-  p = fract(p*vec2(123.34,456.21));
-  p += dot(p,p+45.32);
-  return fract(p.x*p.y);
-}
-float sparkleField(vec2 p, float density, float size, float drift){
-  vec2 grid = floor((p+1.0)*density);
-  vec2 cell = fract((p+1.0)*density)-0.5;
-  float h = hash21(grid);
-  vec2 pos = vec2(hash21(grid+1.7),hash21(grid+8.3))-0.5;
-  float d = length(cell-pos);
-  float pulse = 0.55 + 0.45*sin(u_time*drift + h*6.283);
-  return smoothstep(size,0.0,d)*pulse*step(0.68,h);
-}
-float foregroundAlpha(vec4 px){
-  if(px.a < 0.98) return px.a;
-  float luma = dot(px.rgb, vec3(0.299,0.587,0.114));
-  float hi = max(max(px.r, px.g), px.b);
-  float lo = min(min(px.r, px.g), px.b);
-  float chroma = hi - lo;
-  float paperBg = smoothstep(0.70, 0.94, luma) * (1.0 - smoothstep(0.06, 0.24, chroma));
-  return clamp(1.0 - paperBg, 0.0, 1.0);
-}
-vec4 cutoutSample(vec2 uv){
-  vec4 px = texture2D(u_image, safeUv(uv));
-  px.a = foregroundAlpha(px);
-  return px;
-}
-void main(){
-  vec2 imageUv = coverUv(v_uv, u_resolution, u_image_size);
-  if(u_shader_on < 0.5){
-    vec2 baseUv = safeUv(imageUv);
-    vec4 basePx = cutoutSample(baseUv);
-    vec3 baseColor = basePx.rgb;
-    float photoLift = smoothstep(0.0,0.8,v_uv.y)*0.08;
-    baseColor += photoLift * basePx.a;
-    gl_FragColor = vec4(baseColor,basePx.a); return;
-  }
 
-  vec2 p = (gl_FragCoord.xy - 0.5*u_resolution)/min(u_resolution.x,u_resolution.y);
-  vec2 sourceP = p * rotate2d(u_rotation);
-  float radius = length(p);
-  float angle = atan(sourceP.y, sourceP.x);
-
-  float slices = 8.0;
-  float sector = 2.0*PI/slices;
-  float wedge = mod(angle + PI, sector);
-  float folded = abs(wedge - sector*0.5);
-
-  float breathing = 1.0 + 0.012*sin(u_time*0.7 + radius*8.0);
-  vec2 mirrorP = vec2(cos(folded), sin(folded)) * radius * breathing;
-  mirrorP *= rotate2d(-0.22 + u_rotation*0.18);
-
-  vec2 kUv = coverUv(mirrorP*0.88 + 0.5, u_resolution, u_image_size);
-  vec2 detailUv = coverUv((mirrorP*0.74 + vec2(0.045*sin(u_time*0.23), 0.035*cos(u_time*0.19))) + 0.5, u_resolution, u_image_size);
-
-  vec4 kPx = cutoutSample(kUv);
-  vec4 detailPx = cutoutSample(detailUv);
-
-  float baseWeight = max(kPx.a, 0.001);
-  float detailWeight = detailPx.a * 0.18;
-  vec3 color = (kPx.rgb*baseWeight + detailPx.rgb*detailWeight) /
-    max(baseWeight + detailWeight, 0.001);
-  float alpha = clamp(max(kPx.a, detailPx.a*0.72), 0.0, 1.0);
-
-  float seam = min(abs(wedge), abs(wedge-sector));
-  float seamLine = smoothstep(0.018, 0.0, seam);
-  float innerGlow = smoothstep(0.52, 0.08, radius);
-  float rim = smoothstep(0.49, 0.43, radius);
-
-  color = saturateColor(color, 1.16);
-  color *= 1.04 + innerGlow*0.08;
-  color += seamLine * vec3(0.16,0.14,0.10);
-  color = mix(color, vec3(0.96,0.94,0.88), rim*0.09);
-  color *= smoothstep(0.58, 0.48, radius);
-  color = pow(clamp(color,0.0,1.0), vec3(0.92));
-
-  if(u_filter_mode < 0.5){
-    float dust = sparkleField(p + vec2(u_time*0.006,-u_time*0.004), 10.0, 0.20, 0.45);
-    color = saturateColor(color, 0.58);
-    color = mix(color, vec3(0.98,0.94,0.88), 0.05);
-    color += dust*vec3(0.12,0.10,0.08)*alpha;
-  } else if(u_filter_mode < 1.5){
-    float bubbles = sparkleField(p + vec2(sin(u_time*0.18)*0.04,u_time*0.012), 11.0, 0.21, 0.55);
-    vec3 pastel = vec3(0.95,0.82,1.0);
-    vec3 sunny = vec3(1.0,0.90,0.64);
-    color = saturateColor(color, 1.06);
-    color = mix(color, pastel, 0.10);
-    color = mix(color, sunny, 0.05*smoothstep(0.56,0.04,radius));
-    color += bubbles*vec3(0.42,0.58,0.72)*alpha;
-  } else if(u_filter_mode < 2.5){
-    float stars = sparkleField(p + vec2(0.0,u_time*0.006), 16.0, 0.13, 0.42);
-    float moonGlow = smoothstep(0.58, 0.04, radius);
-    vec3 dusk = vec3(0.20,0.22,0.36);
-    vec3 warmGlow = vec3(0.95,0.82,0.58);
-    color = mix(color, dusk, 0.18);
-    color = saturateColor(color, 0.88);
-    color += moonGlow*warmGlow*0.10*alpha;
-    color += stars*vec3(0.82,0.88,1.0);
-    color += seamLine*vec3(0.10,0.13,0.22);
-  }
-
-  alpha *= smoothstep(0.58, 0.48, radius);
-  alpha = smoothstep(0.62, 0.82, alpha);
-
-  gl_FragColor = vec4(color,alpha);
-}`;
  
-const DPR = Math.min(window.devicePixelRatio||1, 2);
+
  
-function makeStage(canvas){
-  const gl = canvas.getContext('webgl',{alpha:true,premultipliedAlpha:false});
-  function sh(t,src){ const s=gl.createShader(t); gl.shaderSource(s,src); gl.compileShader(s);
-    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) console.error(canvas.id, gl.getShaderInfoLog(s)); return s; }
-  const prog=gl.createProgram();
-  gl.attachShader(prog,sh(gl.VERTEX_SHADER,VERT));
-  gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FRAG));
-  gl.linkProgram(prog); gl.useProgram(prog);
-  const buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf);
-  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1, 1,-1, -1,1, 1,1]),gl.STATIC_DRAW);
-  const loc=gl.getAttribLocation(prog,'p'); gl.enableVertexAttribArray(loc);
-  gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
-  const U=n=>gl.getUniformLocation(prog,n);
-  const tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-  let iw=512, ih=512;
-  function setImage(src){
-    gl.bindTexture(gl.TEXTURE_2D,tex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);
-    iw=src.width||src.naturalWidth||512; ih=src.height||src.naturalHeight||512;
-  }
-  function resize(){ const s=canvas.clientWidth; canvas.width=canvas.height=Math.round(s*DPR); }
-  function draw(rot, now, shaderOn){
-    gl.useProgram(prog); gl.viewport(0,0,canvas.width,canvas.height);
-    gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tex); gl.uniform1i(U('u_image'),0);
-    gl.uniform2f(U('u_resolution'),canvas.width,canvas.height);
-    gl.uniform2f(U('u_image_size'),iw,ih);
-    gl.uniform1f(U('u_rotation'),rot);
-    gl.uniform1f(U('u_shader_on'),shaderOn);
-    gl.uniform1f(U('u_time'),now/1000);
-    gl.uniform1f(U('u_filter_mode'),filterMode);
-    gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
-  }
-  return {setImage,resize,draw};
-}
+
  
 const cv=document.getElementById('gl');
 const stageK=makeStage(cv);
@@ -278,12 +131,15 @@ function randomTexture(){
   return c;
 }
 function setBoth(src){ stageK.setImage(src); stageS.setImage(src); }
+// 生成后「门控」：底图先只显示在左边，点收藏批准后右边万花筒才展开
+let pendingApproveImg=null;
+const BLANK_TEX=(()=>{ const c=document.createElement('canvas'); c.width=c.height=4; return c; })();
  
 // ----- 载入图片 -----
 function loadFile(file){
   if(!file || !file.type.startsWith('image/')) return;
   const fr=new FileReader();
-  fr.onload=()=>{ const img=new Image(); img.onload=()=>setBoth(img); img.src=fr.result; };
+  fr.onload=()=>{ lastBaseImageURL=fr.result; shareImg(fr.result); const img=new Image(); img.onload=()=>setBoth(img); img.src=fr.result; };
   fr.readAsDataURL(file);
 }
 document.getElementById('file').addEventListener('change',e=>{ if(e.target.files[0]) loadFile(e.target.files[0]); });
@@ -294,27 +150,99 @@ const dreamEl=document.getElementById('dream');
 const bGen=document.getElementById('bGen');
 const genStatus=document.getElementById('genStatus');
 const styleNames={geometric:'几何海报',doodle:'手绘线描',softfocus:'柔焦渐变'};
+let currentStyle=null, currentScene='', currentTags=[], reviseCount=0;   // 修订上下文 + 当前标签
+let currentSeries=null, continuing=false;   // 当前梦的系列id + 是否处于「延续」状态
+const newSeriesId=()=> 's'+Date.now()+Math.floor(Math.random()*1000);
 async function generateDream(){
   const dream=dreamEl.value.trim();
   if(!dream){ genStatus.textContent='先写点梦境吧～'; return; }
+  if(continuing && lastBaseImageURL){ reviseImage(dream, 'continue'); return; }   // 继续模式：生成=在旧图上编辑
   bGen.disabled=true; genStatus.textContent='正在抽风格、生成底图…（约 20 秒）';
   try{
     const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream})});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'生成失败');
+    currentStyle=data.style; currentScene=data.scene||''; currentTags=data.tags||[]; reviseCount=0;
+    currentSeries=newSeriesId(); continuing=false;   // 全新生成 = 开一个新系列
     const img=new Image();
-    img.onload=()=>{ setBoth(img);
-      const base='✦ 本次风格：'+(styleNames[data.style]||data.style)+' · 左原图 / 右万花筒';
-      genStatus.textContent = data.isNightmare
-        ? '这个梦有点不安，我把它轻轻变成了温柔的样子 ✨ ｜ '+base
-        : base;
+    img.onload=()=>{
+      stageS.setImage(img);          // 只在左边显示原图
+      stageK.setImage(BLANK_TEX);    // 右边万花筒先清空，等批准
+      pendingApproveImg=img;         // 待批准的底图
+      const tip = data.isNightmare ? '这个梦有点不安，已轻轻变温柔 ✨ ｜ ' : '';
+      genStatus.textContent = tip+'底图已生成 — 满意就点「💾 收藏」批准，右边才展开万花筒';
     };
     img.onerror=()=>{ genStatus.textContent='底图加载失败'; };
+    lastBaseImageURL=data.image;
     img.src=data.image;
   }catch(e){ genStatus.textContent='出错了：'+e.message; }
   finally{ bGen.disabled=false; }
 }
 bGen.addEventListener('click',generateDream);
+
+// ----- 修订：图待批准时再说话 = 提改进意见 -> /revise 锁风格重出图（最多3次）-----
+async function reviseImage(advice, mode){
+  if(!lastBaseImageURL) return;
+  bGen.disabled=true;
+  genStatus.textContent = (mode==='continue') ? '正在延续这个梦…（约 20 秒）' : '正在按你的意见修订…（约 20 秒）';
+  try{
+    const r=await fetch('/revise',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode})});
+    const data=await r.json();
+    if(!r.ok) throw new Error(data.error||'处理失败');
+    const img=new Image();
+    img.onload=()=>{
+      stageS.setImage(img); stageK.setImage(BLANK_TEX); pendingApproveImg=img;
+      currentScene=data.scene||currentScene; currentTags=data.tags||currentTags;
+      if(mode==='continue'){ continuing=false; genStatus.textContent='✦ 梦的延续已生成 — 满意点「💾 收藏」存为同系列，或再说改进'; }
+      else { reviseCount++; genStatus.textContent='第 '+reviseCount+'/3 次修订完成 — 满意点「💾 收藏」批准，或再说一次继续改'; }
+    };
+    img.onerror=()=>{ genStatus.textContent='图加载失败'; };
+    lastBaseImageURL=data.image;
+    img.src=data.image;
+  }catch(e){ genStatus.textContent='出错：'+e.message; }
+  finally{ bGen.disabled=false; }
+}
+
+// ----- 语音输入：浏览器自带实时语音识别（免费/实时/不调后端；需 Chrome + Veee 开着）-----
+const bMic=document.getElementById('bMic');
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null, recording=false, finalText='', micRevise=false;
+bMic.addEventListener('click', ()=>{
+  if(!SR){ genStatus.textContent='此浏览器不支持语音识别，请用 Chrome'; return; }
+  if(recording){ try{ rec && rec.stop(); }catch(_){}; return; }
+  rec=new SR(); rec.lang='zh-CN'; rec.interimResults=true; rec.continuous=true;
+  finalText=''; micRevise = !!(continuing || pendingApproveImg);
+  recording=true; bMic.textContent='⏹ 停止';
+  if(continuing){ genStatus.textContent='🎙 听着呢…说出这个梦的新发展，说完按停止'; }
+  else if(pendingApproveImg && reviseCount<3){ genStatus.textContent='🎙 听着呢…说出想改进哪里（第 '+(reviseCount+1)+'/3 次）'; }
+  else { dreamEl.value=''; genStatus.textContent='🎙 听着呢…（实时转写中）'; }
+  rec.onresult=(e)=>{
+    let interim='';
+    for(let i=e.resultIndex;i<e.results.length;i++){ const r=e.results[i];
+      if(r.isFinal) finalText+=r[0].transcript; else interim+=r[0].transcript; }
+    if(micRevise) genStatus.textContent='🎙 '+(finalText+interim);
+    else dreamEl.value=finalText+interim;   // 实时显示在梦境框
+  };
+  rec.onerror=(e)=>{ recording=false; bMic.textContent='🎤 说'; genStatus.textContent='语音出错：'+e.error+'（请用 Chrome，并确认 Veee 开着）'; };
+  rec.onend=()=>{ recording=false; bMic.textContent='🎤 说'; finishListen(finalText.trim()); };
+  try{ rec.start(); }catch(e){ recording=false; bMic.textContent='🎤 说'; genStatus.textContent='麦克风启动失败：'+e.message; }
+});
+function finishListen(t){
+  if(continuing && t){
+    pendingGenerate=false; reviseImage(t,'continue');
+  } else if(pendingApproveImg && t){
+    pendingGenerate=false;
+    if(reviseCount>=3){ genStatus.textContent='已改满 3 次，请「💾 收藏」批准或重新生成'; }
+    else { reviseImage(t,'revise'); }
+  } else if(pendingGenerate && t && !bGen.disabled){
+    dreamEl.value=t; pendingGenerate=false; genStatus.textContent='✦ 正在生成…'; generateDream();
+  } else {
+    pendingGenerate=false;
+    dreamEl.value=t;
+    genStatus.textContent = t ? '✓ 已转写，点「生成并展开」' : '没听清，再说一次试试';
+  }
+}
 dreamEl.addEventListener('keydown',e=>{ if((e.metaKey||e.ctrlKey)&&e.key==='Enter') generateDream(); });
 document.querySelectorAll('.filter-btn').forEach(btn=>{
   btn.addEventListener('click',()=>{
@@ -328,22 +256,212 @@ document.querySelectorAll('.filter-btn').forEach(btn=>{
 cv.addEventListener('drop',e=>{ const f=e.dataTransfer.files[0]; if(f) loadFile(f); });
  
 // ----- 拖动旋转 -----
-let twist=0, drag=null;
+let twist=0, twistTarget=0, drag=null, pendingGenerate=false;
 cv.addEventListener('pointerdown',e=>{ drag={x:e.clientX,t:twist}; cv.setPointerCapture(e.pointerId); });
-cv.addEventListener('pointermove',e=>{ if(drag) twist=drag.t+(e.clientX-drag.x)*0.01; });
+cv.addEventListener('pointermove',e=>{ if(drag){ twistTarget=drag.t+(e.clientX-drag.x)*0.01; shareRot(); } });
 cv.addEventListener('pointerup',()=>drag=null);
- 
+
+// ----- Arduino 传感器联动（WebSocket）-----
+// ESP 抖动发 "SHAKE" -> 重新生成；转编码器发 "ROT:n" -> 万花筒按角度旋转
+const STEPS_PER_REV = 15;   // 编码器转一圈的格数（实测约 14~15，手感不对就调这个数）
+let sensorSocket=null, shownURL=null;
+function shareImg(u){ shownURL=u; try{ if(sensorSocket&&sensorSocket.readyState===1) sensorSocket.send('IMG:'+u); }catch(_){} }
+function shareRot(){ try{ if(sensorSocket&&sensorSocket.readyState===1) sensorSocket.send('RTW:'+twistTarget); }catch(_){} }
+function connectSensors(){
+  let s;
+  try { s = new WebSocket(`ws://${location.host}`); } catch(_) { return; }
+  sensorSocket = s;
+  s.onmessage = (e)=>{
+    const m = (e.data||'').toString().trim();
+    if(m === 'SHAKE'){
+      if(recording){ pendingGenerate=true; bMic.click(); }   // 录音中：抖动 = 结束说话并自动生成
+      else if(!bGen.disabled){ generateDream(); }            // 空闲：抖动 = 重新生成；生成中(disabled)忽略
+    } else if(m.startsWith('ROT:')){
+      const n = parseInt(m.slice(4), 10);
+      if(!isNaN(n)){ twistTarget = -n * (2*Math.PI/STEPS_PER_REV); shareRot(); }   // 旋钮角度(反向) + 同步圆屏
+    } else if(m === 'MIC'){
+      bMic.click();                                          // 实体按钮 = 点「🎤 说话」（开始/停止录音）
+    } else if(m === 'SAVE'){
+      saveCurrent();                                         // 实体按钮 = 点「💾 收藏」
+    } else if(m === 'HELLO'){
+      if(shownURL) s.send('IMG:'+shownURL);                  // 输出页连上 -> 发当前底图
+      shareRot();                                            // 以及当前旋转角
+    }
+  };
+  s.onclose = ()=> setTimeout(connectSensors, 2000); // 断了自动重连
+  s.onerror = ()=> s.close();
+}
+connectSensors();
+
 // ----- 渲染循环 -----
 let playing=true, auto=0, last=performance.now();
 document.getElementById('bPause').onclick=function(){ playing=!playing; this.textContent=playing?'⏸ 暂停动画':'▶ 继续动画'; };
 function frame(now){
   const dt=(now-last)/1000; last=now;
   if(playing) auto += dt*filterSpeeds[filterMode];
-  stageK.draw(auto+twist, now, 1.0);   // 左：万花筒
+  twist += (twistTarget - twist) * 0.15;   // 平滑缓动到目标角度
+  stageK.draw(twist, now, 1.0);   // 左：万花筒（纯旋钮驱动，去掉环境自转，与圆屏一致）
   stageS.draw(0.0, now, 0.0);          // 右：原图
   requestAnimationFrame(frame);
 }
 resize(); setBoth(randomTexture()); requestAnimationFrame(frame);
+// ----- 收藏：只存「生成的原图」；点画廊里的图可重新载回去看万花筒效果 -----
+let lastBaseImageURL = null;            // 最近一次生成/载入的原图 data URL
+const GAL_KEY='dreamGallery_v2';
+let gallery=[];
+try{ gallery=JSON.parse(localStorage.getItem(GAL_KEY)||'[]'); }catch(_){ gallery=[]; }
+// 标签清洗：去复数尾s + 去通用噪声词（dream等），让聚类只用有区分度的词
+const TAG_STOP=new Set(['dream','dreamy','dreamlike','surreal']);
+function stemTag(s){ s=String(s).toLowerCase().trim(); if(s.length>3&&s.endsWith('s')&&!s.endsWith('ss')) s=s.slice(0,-1); return s; }
+function cleanTags(tags){ return [...new Set((tags||[]).map(stemTag).filter(t=>t&&!TAG_STOP.has(t)))]; }
+// 一次性迁移：清洗已存旧标签
+(function(){ let dirty=false; gallery.forEach(g=>{ if(g.tags){ const c=cleanTags(g.tags); if(c.join('|')!==g.tags.join('|')){ g.tags=c; dirty=true; } } }); if(dirty){ try{ localStorage.setItem(GAL_KEY, JSON.stringify(gallery)); }catch(_){} } })();
+const galEl=document.getElementById('gallery');
+const galHead=document.getElementById('galHead');
+const esc=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+// 把原图缩到 size 见方的 JPEG，省 localStorage 空间（够万花筒采样用）
+function downscale(dataURL, size){
+  return new Promise(res=>{
+    const im=new Image();
+    im.onload=()=>{
+      const c=document.createElement('canvas'); c.width=c.height=size;
+      const x=c.getContext('2d');
+      const s=Math.min(im.width, im.height);
+      x.drawImage(im, (im.width-s)/2, (im.height-s)/2, s, s, 0,0, size,size);
+      res(c.toDataURL('image/jpeg',0.85));
+    };
+    im.onerror=()=>res(dataURL);
+    im.src=dataURL;
+  });
+}
+// 标签重叠数
+function tagOverlap(a,b){ const s=new Set(a||[]); return (b||[]).filter(x=>s.has(x)).length; }
+// 按「共享≥2个标签」做并查集聚类，返回若干「原始下标数组」
+function clusterGallery(){
+  const n=gallery.length, parent=Array.from({length:n},(_,i)=>i);
+  const find=a=>{ while(parent[a]!==a){ parent[a]=parent[parent[a]]; a=parent[a]; } return a; };
+  for(let i=0;i<n;i++) for(let j=i+1;j<n;j++){
+    if(tagOverlap(gallery[i].tags, gallery[j].tags)>=1) parent[find(i)]=find(j);
+  }
+  const m=new Map();
+  for(let i=0;i<n;i++){ const k=find(i); if(!m.has(k)) m.set(k,[]); m.get(k).push(i); }
+  return [...m.values()];
+}
+// 一个簇里最常见的几个标签作为主题
+function topTags(idxs){
+  const c={}; idxs.forEach(i=>(gallery[i].tags||[]).forEach(t=>c[t]=(c[t]||0)+1));
+  return Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,3).map(e=>e[0]).join(' · ');
+}
+function fmtDate(t){ if(!t) return ''; const d=new Date(t), p=n=>String(n).padStart(2,'0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; }
+let seriesInfo={};   // i -> {pos,size}：同系列里第几张/共几张
+function cardHTML(i){
+  const g=gallery[i];
+  const tags=(g.tags||[]).slice(0,4).map(t=>`<span class="gal-tag">${esc(t)}</span>`).join('');
+  const si=seriesInfo[i];
+  const badge=(si&&si.size>1)?`<span class="gal-series">🧵 续${si.pos}/${si.size}</span>`:'';
+  return `<div class="gal-card" data-i="${i}" title="点击重新展开成万花筒">
+      <button class="gal-del" data-del="${i}" title="删除这条">×</button>
+      <div class="gal-imgs"><img src="${g.img}" alt="收藏的底图">${badge}</div>
+      <div class="gal-dream">${esc(g.dream)||'—'}</div>
+      <div class="gal-tags">${tags}</div>
+      <div class="gal-date">${fmtDate(g.t)}</div>
+    </div>`;
+}
+function renderGallery(){
+  galHead.style.display = gallery.length ? '' : 'none';
+  // 1) 先按系列分组（同系列按时间 旧→新），系列是最小单位、永不拆开
+  const sm={}; gallery.forEach((g,i)=>{ const s=g.series||('_solo_'+i); (sm[s]=sm[s]||[]).push(i); });
+  const seriesList = Object.values(sm).map(arr=>arr.sort((a,b)=>(gallery[a].t||0)-(gallery[b].t||0)));
+  seriesInfo={}; seriesList.forEach(serie=>serie.forEach((idx,k)=>seriesInfo[idx]={pos:k+1,size:serie.length}));
+  const seriesMaxT = seriesList.map(serie=>gallery[serie[serie.length-1]].t||0);
+  const seriesTags = serie=>{ const s=new Set(); serie.forEach(i=>(gallery[i].tags||[]).forEach(t=>s.add(t))); return [...s]; };
+  // 2) 以「系列」为单位按标签聚类（同系列整体进同一簇）
+  const n=seriesList.length, parent=Array.from({length:n},(_,i)=>i);
+  const find=a=>{ while(parent[a]!==a){ parent[a]=parent[parent[a]]; a=parent[a]; } return a; };
+  const stags=seriesList.map(seriesTags);
+  for(let i=0;i<n;i++) for(let j=i+1;j<n;j++){ if(tagOverlap(stags[i],stags[j])>=1) parent[find(i)]=find(j); }
+  const cm=new Map(); for(let i=0;i<n;i++){ const k=find(i); if(!cm.has(k)) cm.set(k,[]); cm.get(k).push(i); }
+  const clusters=[...cm.values()];
+  const clusterSize=c=>c.reduce((s,si)=>s+seriesList[si].length,0);
+  const clusterMaxT=c=>Math.max(...c.map(si=>seriesMaxT[si]));
+  clusters.sort((a,b)=> clusterSize(b)-clusterSize(a) || clusterMaxT(b)-clusterMaxT(a));
+  // 3) 渲染：每个系列 = 一摞堆叠（>1张）或单卡
+  galEl.innerHTML = clusters.map(sidxs=>{
+    const sortedSeries=sidxs.slice().sort((a,b)=>seriesMaxT[b]-seriesMaxT[a]);
+    const itemsHTML = sortedSeries.map(si=>{ const serie=seriesList[si];
+      return serie.length>1
+        ? `<div class="gal-stack" title="同一个梦的 ${serie.length} 张（悬停展开）">${serie.map(cardHTML).join('')}</div>`
+        : cardHTML(serie[0]); }).join('');
+    const allIdx=sidxs.flatMap(si=>seriesList[si]);
+    const head = allIdx.length>1 ? `<div class="gal-cluster-head">🏷 ${esc(topTags(allIdx))} · ${allIdx.length} 张</div>` : '';
+    return `<div class="gal-cluster">${head}<div class="gal-cluster-items">${itemsHTML}</div></div>`;
+  }).join('');
+}
+function persistGallery(){
+  try{ localStorage.setItem(GAL_KEY, JSON.stringify(gallery)); }
+  catch(e){ while(gallery.length>1){ gallery.pop(); try{ localStorage.setItem(GAL_KEY, JSON.stringify(gallery)); return; }catch(_){} } }
+}
+async function saveCurrent(){
+  if(!lastBaseImageURL){ genStatus.textContent='先生成或载入一张底图，再收藏'; return; }
+  const approving = !!pendingApproveImg;
+  if(approving){ stageK.setImage(pendingApproveImg); pendingApproveImg=null; reviseCount=0; continuing=false; shareImg(lastBaseImageURL); }  // 批准 -> 万花筒展开 + 同步圆屏
+  try{
+    const img=await downscale(lastBaseImageURL, 512);
+    if(!currentSeries) currentSeries=newSeriesId();
+    gallery.unshift({ dream:(dreamEl.value||'').trim(), img, t:Date.now(), tags:(currentTags||[]).slice(), series:currentSeries, scene:currentScene||'', style:currentStyle||null });
+    if(gallery.length>30) gallery=gallery.slice(0,30);
+    persistGallery(); renderGallery();
+    genStatus.textContent = approving ? '✓ 已批准收藏，万花筒展开' : '✓ 已收藏（点画廊可重新展开）';
+  }catch(e){ genStatus.textContent='收藏失败：'+e.message; }
+}
+// 点画廊里的图 -> 重新载入为底图，万花筒重新展开
+galEl.addEventListener('click', e=>{
+  const del=e.target.closest('.gal-del');
+  if(del){ e.stopPropagation(); const i=+del.dataset.del; if(gallery[i] && confirm('删除这条收藏？')){ gallery.splice(i,1); persistGallery(); renderGallery(); } return; }
+  const card=e.target.closest('.gal-card'); if(!card) return;
+  const g=gallery[+card.dataset.i]; if(!g) return;
+  const img=new Image();
+  img.onload=()=>{
+    setBoth(img); lastBaseImageURL=g.img; shareImg(g.img); pendingApproveImg=null;
+    // 设为「可继续」的上下文：沿用这条梦的风格/场景/标签/系列
+    currentStyle=g.style||currentStyle; currentScene=g.scene||g.dream||''; currentTags=g.tags||[];
+    currentSeries=g.series||g.t; reviseCount=0; continuing=false;
+    if(g.dream) dreamEl.value=g.dream;
+    bContinue.style.display='';   // 显示「继续这个梦」
+    genStatus.textContent='✦ 已展开这个梦 — 想接着做梦？点「继续这个梦」再说新发展';
+  };
+  img.src=g.img;
+});
+document.getElementById('bSave').addEventListener('click', saveCurrent);
+const bContinue=document.getElementById('bContinue');
+bContinue.addEventListener('click', ()=>{
+  if(!lastBaseImageURL){ genStatus.textContent='先从画廊点开一个梦'; return; }
+  continuing=true; dreamEl.value='';
+  genStatus.textContent='🧵 继续模式：输入或🎤说出这个梦的新发展，再点「✦ 生成并展开」（会在原图上接着改）';
+});
+document.getElementById('bClearGal').addEventListener('click', ()=>{ if(confirm('清空所有收藏？')){ gallery=[]; persistGallery(); renderGallery(); } });
+
+// 用统一词表给全部收藏重新打标签（旧图也统一），完成后按相似度聚类
+async function relabelGallery(){
+  if(!gallery.length){ genStatus.textContent='画廊是空的'; return; }
+  if(!confirm('用统一词表重新给全部 '+gallery.length+' 张收藏打标签并聚类？')) return;
+  let done=0;
+  for(let i=0;i<gallery.length;i++){
+    const g=gallery[i];
+    try{
+      const r=await fetch('/tag',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream:g.dream, image:g.img})});
+      const data=await r.json();
+      if(r.ok && Array.isArray(data.tags)) gallery[i].tags=data.tags;
+    }catch(_){}
+    done++; persistGallery(); renderGallery();
+    genStatus.textContent='重新打标签 '+done+'/'+gallery.length+'…';
+  }
+  genStatus.textContent='✓ 全部重新打标签完成，已按相似度聚类';
+}
+document.getElementById('bRelabel').addEventListener('click', relabelGallery);
+renderGallery();
 </script>
 </body>
 </html>

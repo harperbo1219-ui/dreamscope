@@ -1,16 +1,19 @@
 import express from "express";
 import OpenAI from "openai";
-import { fetch as undiciFetch, ProxyAgent } from "undici";
+import { WebSocketServer } from "ws";
+import { toFile } from "openai";
+import { fetch as undiciFetch, setGlobalDispatcher, ProxyAgent } from "undici";
 
 // ---------- 代理（国内本地代理环境用）----------
 // 在 config.env 里设置 https_proxy=http://127.0.0.1:端口 即可。
-// 注意：不依赖全局 dispatcher（OpenAI SDK 内部 fetch 不一定认它），
-// 而是直接给客户端塞一个走代理的 fetch，最稳。
+// 用全局 dispatcher 走代理：对 JSON 和文件上传(语音转写)都兼容。
 const proxyUrl =
   process.env.https_proxy || process.env.HTTPS_PROXY ||
   process.env.http_proxy || process.env.HTTP_PROXY || process.env.ALL_PROXY;
-const dispatcher = proxyUrl ? new ProxyAgent(proxyUrl) : undefined;
-if (proxyUrl) console.log("已启用代理:", proxyUrl);
+if (proxyUrl) {
+  setGlobalDispatcher(new ProxyAgent(proxyUrl));
+  console.log("已启用代理:", proxyUrl);
+}
 
 // ---------- OpenAI ----------
 const apiKey = process.env.OPENAI_API_KEY;
@@ -18,14 +21,22 @@ if (!apiKey) {
   console.error("缺少环境变量 OPENAI_API_KEY，请先 export 后再启动。");
   process.exit(1);
 }
-const client = new OpenAI({
-  apiKey,
-  // 用 undici 自带的 fetch + ProxyAgent，确保请求真的走代理
-  fetch: (url, init = {}) => undiciFetch(url, { ...init, dispatcher }),
+const client = new OpenAI({ apiKey, baseURL: process.env.OPENAI_BASE_URL || undefined });
+// 出图单独一个客户端：可走自己的代理（官方 OpenAI 出图需 Veee），文字客户端则直连 aiberm
+const imageProxy = process.env.IMAGE_PROXY;
+const imageDispatcher = imageProxy ? new ProxyAgent(imageProxy) : undefined;
+const imageClient = new OpenAI({
+  apiKey: process.env.IMAGE_API_KEY || apiKey,
+  baseURL: process.env.IMAGE_BASE_URL || undefined,
+  fetch: imageDispatcher ? ((url, init = {}) => undiciFetch(url, { ...init, dispatcher: imageDispatcher })) : undefined,
 });
+// 图生图/编辑直接 POST（绕过 SDK，确保 image 参数被传）
+const imageFetch = imageDispatcher ? ((url, init = {}) => undiciFetch(url, { ...init, dispatcher: imageDispatcher })) : ((url, init) => fetch(url, init));
+const IMAGE_API_BASE = (process.env.IMAGE_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
+const IMAGE_KEY = process.env.IMAGE_API_KEY || apiKey;
 
 // 出图模型：如遇 "must be verified" 之类报错，把下面改成 "dall-e-3" 即可
-const MODEL = "gpt-image-1";
+const MODEL = process.env.IMAGE_MODEL || "gpt-image-2";  // 出图模型（StepFun: step-1x-medium）
 
 // ---------- 三种风格抽签（每种被抽到的概率均为 1/3）----------
 // 三段为你提供的「Style 部分」原文（各自的 Avoid / Strictly no 都保留）；
@@ -59,6 +70,13 @@ Dream: ${dream}`;
 // ---------- 出图前理解梦境：POV 转换 + 噩梦转化 ----------
 // 用 gpt-4o-mini 把第一人称梦境改写成「梦里那双眼睛看到的场景」，
 // 若是噩梦则把恐怖元素转化成温柔明亮的版本，输出一句可直接画的英文场景。
+// 受控词表：标签只能来自这个固定列表 -> 相近概念落到同一个词 -> 「共享1个标签」即可聚类
+const TAG_VOCAB = "water, ocean, sky, star, space, light, nature, forest, mountain, plant, flower, animal, bird, fish, insect, city, building, home, road, vehicle, food, music, people, family, abstract, geometric, magic, warm, calm, playful, scary, lonely";
+const VOCAB_SET = new Set(TAG_VOCAB.split(",").map(s => s.trim()));
+function stemTag(s){ s = String(s).toLowerCase().trim(); if (s.length > 3 && s.endsWith("s") && !s.endsWith("ss")) s = s.slice(0, -1); return s; }
+// 归一后只保留词表内的词，最多 6 个
+function normTags(arr){ return Array.isArray(arr) ? [...new Set(arr.map(stemTag).filter(t => VOCAB_SET.has(t)))].slice(0, 6) : []; }
+
 async function interpretDream(dream) {
   const system = `You prepare dreams for DreamScope, an app that turns dreams into gentle, colorful, emotionally soothing images.
 
@@ -74,7 +92,7 @@ You receive a dream (often fragmented; Chinese or English). Reinterpret it and o
 
 5. Capture the dream's core imagery and feeling. Write the scene in English, concrete and visual, 1-3 sentences. Never mention dreams, nightmares, fear, reinterpretation, or that you changed anything. No text or letters in the scene.
 
-Respond with strict JSON only: {"isNightmare": true or false, "scene": "the visual scene to draw"}.`;
+Also choose 2-5 tags that best fit the dream, using ONLY words from this fixed list: ${TAG_VOCAB}. Respond with strict JSON only: {"isNightmare": true or false, "scene": "the visual scene to draw", "tags": ["tag","tag"]}.`;
   try {
     const r = await client.chat.completions.create({
       model: "gpt-4o-mini",
@@ -86,16 +104,16 @@ Respond with strict JSON only: {"isNightmare": true or false, "scene": "the visu
       temperature: 0.8,
     });
     const out = JSON.parse(r.choices[0].message.content);
-    return { isNightmare: !!out.isNightmare, scene: out.scene || dream };
+    return { isNightmare: !!out.isNightmare, scene: out.scene || dream, tags: normTags(out.tags) };
   } catch (e) {
     console.error("理解梦境失败，回退原文:", e.message);
-    return { isNightmare: false, scene: dream };
+    return { isNightmare: false, scene: dream, tags: [] };
   }
 }
 
 // ---------- 服务 ----------
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "25mb" }));
 app.use(express.static(".")); // 提供 index.html 等静态文件
 
 app.post("/generate", async (req, res) => {
@@ -110,15 +128,17 @@ app.post("/generate", async (req, res) => {
       `风格:${style.key} 噩梦?:${interpreted.isNightmare} 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}`
     );
 
-    const params = { model: MODEL, prompt, size: "1024x1024", n: 1 };
-
-    const result = await client.images.generate(params);
+    const params = { model: MODEL, prompt, size: process.env.IMAGE_SIZE || "1024x1024", n: 1 };
+    if (!MODEL.startsWith("gpt-image")) params.response_format = "b64_json"; // StepFun 等需显式要 b64
+    const result = await imageClient.images.generate(params);
     const b64 = result.data[0].b64_json;
 
     // 返回 base64 data URL：同源，后续可直接喂给 canvas / WebGL 不会触发跨域污染
     res.json({
       style: style.key,
       isNightmare: interpreted.isNightmare,
+      scene: interpreted.scene,
+      tags: interpreted.tags,
       image: `data:image/png;base64,${b64}`,
     });
   } catch (err) {
@@ -129,7 +149,88 @@ app.post("/generate", async (req, res) => {
   }
 });
 
+// ---------- 语音转文字：浏览器录音 -> OpenAI 转写（走代理，国内可用）----------
+// 如遇模型不可用报错，把下面换成 "whisper-1"
+const TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe";
+app.post("/transcribe", express.raw({ type: "*/*", limit: "25mb" }), async (req, res) => {
+  try {
+    if (!req.body || !req.body.length) return res.status(400).json({ error: "没有收到音频" });
+    const ct = req.headers["content-type"] || "audio/webm";
+    const ext = ct.includes("mp4") ? "mp4" : ct.includes("mpeg") ? "mp3" : ct.includes("wav") ? "wav" : "webm";
+    const file = await toFile(req.body, `speech.${ext}`, { type: ct });
+    const r = await client.audio.transcriptions.create({ file, model: TRANSCRIBE_MODEL });
+    res.json({ text: r.text || "" });
+  } catch (err) {
+    console.error("转写失败:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- 给已有的图补标签（梦境文字优先，没有则看图）----------
+app.post("/tag", async (req, res) => {
+  try {
+    const { dream, image } = req.body || {};
+    if (!dream && !image) return res.status(400).json({ error: "缺少梦境或图片" });
+    const sys = `Tag this dream. Choose 2-5 tags that best fit, using ONLY words from this fixed list: ${TAG_VOCAB}. Respond with strict JSON only: {"tags":["tag","tag"]}.`;
+    const messages = [{ role: "system", content: sys }];
+    if (dream && dream.trim()) {
+      messages.push({ role: "user", content: `Dream: ${dream}` });
+    } else {
+      messages.push({ role: "user", content: [
+        { type: "text", text: "Tag this dream image." },
+        { type: "image_url", image_url: { url: image } },
+      ]});
+    }
+    const r = await client.chat.completions.create({ model: "gpt-4o-mini", messages, response_format: { type: "json_object" }, temperature: 0.5 });
+    const out = JSON.parse(r.choices[0].message.content);
+    res.json({ tags: normTags(out.tags) });
+  } catch (err) {
+    console.error("打标签失败:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- 修订/延续：真·图生图——拿旧图当画布，按指令编辑（不选风格，风格随原图）----------
+app.post("/revise", async (req, res) => {
+  try {
+    const { image, advice, mode } = req.body || {};
+    if (!image || !advice) return res.status(400).json({ error: "缺少图片或意见" });
+    const prefix = mode === "continue"
+      ? "在保持这张图的画风、配色、构图和主体不变的基础上，让这个梦继续发展、自然演变："
+      : "在保持这张图的画风、配色与整体构图不变的前提下，只按要求修改：";
+    const editPrompt = prefix + advice + "。保持抽象梦境风格，画面里不要任何文字、不要人脸。";
+
+    const body = { model: MODEL, prompt: editPrompt, image, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1 };
+    const r = await imageFetch(IMAGE_API_BASE + "/images/generations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + IMAGE_KEY },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data?.error?.message || ("HTTP " + r.status));
+    const b64 = data?.data?.[0]?.b64_json;
+    if (!b64) throw new Error("未返回图片（此出图模型可能不支持图生图）");
+    console.log(`编辑(${mode || "revise"}): ${String(advice).slice(0, 30)}`);
+    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt });
+  } catch (err) {
+    console.error("修订/延续失败:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () =>
+const server = app.listen(PORT, () =>
   console.log(`DreamScope 运行中 → http://localhost:${PORT}`)
 );
+
+// ---------- WebSocket：收 ESP 传感器事件(SHAKE / ROT:n)，转发给所有网页 ----------
+const wss = new WebSocketServer({ server });
+wss.on("connection", (socket) => {
+  console.log("WS 已连接（ESP 或网页）");
+  socket.on("message", (data) => {
+    const msg = data.toString();
+    for (const client of wss.clients) {
+      if (client !== socket && client.readyState === 1) client.send(msg);
+    }
+  });
+});

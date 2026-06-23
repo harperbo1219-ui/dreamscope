@@ -5,12 +5,13 @@
   "type": "module",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node --env-file=config.env server.js"
   },
   "license": "MIT",
   "dependencies": {
     "express": "^5.2.1",
     "openai": "^6.44.0",
-    "undici": "^8.5.0"
+    "undici": "^8.5.0",
+    "ws": "^8.21.0"
   }
 }

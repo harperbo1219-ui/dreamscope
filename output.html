@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>DreamScope - 圆屏输出</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  #gl{width:min(100vw,100vh);height:min(100vw,100vh);transform:scaleY(var(--distort,1));transform-origin:center;border-radius:50%;clip-path:circle(50% at 50% 50%)}
+  #ctl{position:fixed;left:12px;bottom:12px;display:flex;gap:10px;align-items:center;
+       background:rgba(0,0,0,.55);color:#bbb;padding:8px 12px;border-radius:10px;
+       font:12px ui-monospace,Menlo,monospace;z-index:10}
+  #ctl input[type=range]{width:160px}
+</style>
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <div id="ctl">竖向压扁 <input id="d" type="range" min="0.5" max="1.5" step="0.005" value="1"> <span id="dv">1.000</span> | F=全屏 H=隐藏 上下键微调</div>
+<script src="kaleido.js"></script>
+<script>
+
+
+
+
+
+let filterMode = 0;
+const STEPS_PER_REV = 15;
+
+const cv = document.getElementById('gl');
+const stage = makeStage(cv);
+function resize(){ stage.resize(); }
+window.addEventListener('resize', resize); resize();
+
+// 初始空白；显示什么完全由操作页广播的底图决定 = 操作页万花筒的拷贝
+const blank=document.createElement('canvas'); blank.width=blank.height=4;
+stage.setImage(blank);
+
+let twist=0, twistTarget=0, auto=0, last=performance.now();
+function frame(now){
+  const dt=(now-last)/1000; last=now;
+  auto += dt*0.026;
+  twist += (twistTarget - twist)*0.15;
+  stage.draw(twist, now, 1.0);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+let ws;
+function connect(){
+  try { ws = new WebSocket('ws://'+location.host); } catch(_) { return; }
+  ws.onopen = function(){ ws.send('HELLO'); };
+  ws.onmessage = function(e){
+    const m = String(e.data||'').trim();
+    if(m.indexOf('IMG:')===0){
+      const img=new Image(); img.onload=function(){ stage.setImage(img); }; img.src=m.slice(4);
+    } else if(m.indexOf('RTW:')===0){
+      const v=parseFloat(m.slice(4));       // 直接采用操作页广播的旋转角(含旋钮+鼠标)
+      if(!isNaN(v)) twistTarget = v;
+    }
+  };
+  ws.onclose = function(){ setTimeout(connect, 2000); };
+}
+connect();
+
+const D_KEY='outDistortY';
+const d=document.getElementById('d'), dv=document.getElementById('dv'), ctl=document.getElementById('ctl');
+function applyD(v){ document.documentElement.style.setProperty('--distort', v); dv.textContent=Number(v).toFixed(3); }
+const sv=localStorage.getItem(D_KEY); if(sv){ d.value=sv; }
+applyD(d.value);
+d.addEventListener('input', function(){ applyD(d.value); localStorage.setItem(D_KEY, d.value); });
+window.addEventListener('keydown', function(e){
+  if(e.key==='f'||e.key==='F'){ document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen(); }
+  else if(e.key==='h'||e.key==='H'){ ctl.style.display = ctl.style.display==='none'?'flex':'none'; }
+  else if(e.key==='ArrowUp'){ d.value=Math.min(1.5,(+d.value+0.005)); applyD(d.value); localStorage.setItem(D_KEY,d.value); }
+  else if(e.key==='ArrowDown'){ d.value=Math.max(0.5,(+d.value-0.005)); applyD(d.value); localStorage.setItem(D_KEY,d.value); }
+});
+</script>
+</body>
+</html>

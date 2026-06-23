@@ -7,5 +7,6 @@ node_modules/
 
 # 临时/系统文件
 _*.mjs
+*.bak
 .DS_Store
 .claude/
