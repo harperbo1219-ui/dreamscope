@@ -1,7 +1,6 @@
 import express from "express";
 import OpenAI from "openai";
 import { WebSocketServer } from "ws";
-import { toFile } from "openai";
 import { fetch as undiciFetch, setGlobalDispatcher, ProxyAgent } from "undici";
 
 // ---------- 代理（国内本地代理环境用）----------
@@ -145,23 +144,6 @@ app.post("/generate", async (req, res) => {
     console.error("生成失败:", err.message);
     console.error("  cause:", err.cause?.message, "| code:", err.cause?.code);
     console.error("  errors:", err.cause?.errors?.map((e) => e.message || e.code));
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// ---------- 语音转文字：浏览器录音 -> OpenAI 转写（走代理，国内可用）----------
-// 如遇模型不可用报错，把下面换成 "whisper-1"
-const TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe";
-app.post("/transcribe", express.raw({ type: "*/*", limit: "25mb" }), async (req, res) => {
-  try {
-    if (!req.body || !req.body.length) return res.status(400).json({ error: "没有收到音频" });
-    const ct = req.headers["content-type"] || "audio/webm";
-    const ext = ct.includes("mp4") ? "mp4" : ct.includes("mpeg") ? "mp3" : ct.includes("wav") ? "wav" : "webm";
-    const file = await toFile(req.body, `speech.${ext}`, { type: ct });
-    const r = await client.audio.transcriptions.create({ file, model: TRANSCRIBE_MODEL });
-    res.json({ text: r.text || "" });
-  } catch (err) {
-    console.error("转写失败:", err.message);
     res.status(500).json({ error: err.message });
   }
 });
