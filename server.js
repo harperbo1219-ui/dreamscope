@@ -58,10 +58,14 @@ function drawStyle() {
   return { key, text: STYLES[key] };
 }
 
-function buildPrompt(dream, styleText) {
+function buildPrompt(dream, styleText, layout) {
+  // 草图只供构图，画风仍由 styleText 决定 —— 末句是防止它把「照着草图摆」误解成「画成草图」
+  const composition = layout
+    ? `Composition: arrange the scene like this — ${layout} Follow this spatial arrangement, but render it fully in the STYLE described above; never draw outlines, sketch strokes or a diagram.\n`
+    : "";
   return `Create a new 1:1 square DreamScope image. Do not use or edit any previous image.
 ${styleText}
-Keep the palette soft and luminous; avoid large masses of dark, black or blood red (small accents only).
+${composition}Keep the palette soft and luminous; avoid large masses of dark, black or blood red (small accents only).
 This is a 1:1 square that will later be processed by a kaleidoscope shader, so do not apply any mirror, radial symmetry or kaleidoscope effect yourself.
 Dream: ${dream}`;
 }
@@ -110,6 +114,38 @@ Also choose 2-5 tags that best fit the dream, using ONLY words from this fixed l
   }
 }
 
+// ---------- 读简笔画：只取构图，不解读含义 ----------
+// 语言天生说不清空间（谁在哪、多大、谁压着谁），几笔草图能。让视觉模型只把这一维读出来；
+// 含义仍由用户说的梦负责 —— 两条通道分工，互不抢戏。读不懂就返回空串，等于草图不存在。
+async function describeSketch(sketch) {
+  const system = `You are reading a rough hand sketch that a dreamer drew to show the SPATIAL LAYOUT of their dream.
+
+Describe ONLY the arrangement: which simple forms appear, WHERE each sits (upper-left, centre, lower-right, along an edge...), their RELATIVE SIZE (dominant, medium, small), and their SPATIAL RELATIONS (above, below, overlapping, enclosing, connected by a line, pointing toward).
+
+Never interpret meaning, never name emotions, never guess what the dream is about, and never mention that this is a sketch or drawing. If the canvas is nearly empty or an unreadable scribble, return an empty string.
+
+1-2 sentences, English, purely about arrangement. Strict JSON only: {"layout": "the arrangement"}`;
+  try {
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: [
+          { type: "text", text: "Read the spatial layout of this sketch." },
+          { type: "image_url", image_url: { url: sketch } },
+        ]},
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.3, // 要如实转述，不要发挥
+    });
+    const out = JSON.parse(r.choices[0].message.content);
+    return String(out.layout || "").trim();
+  } catch (e) {
+    console.error("读简笔画失败，忽略草图:", e.message);
+    return "";
+  }
+}
+
 // ---------- 服务 ----------
 const app = express();
 app.use(express.json({ limit: "25mb" }));
@@ -118,13 +154,19 @@ app.use(express.static(".")); // 提供 index.html 等静态文件
 app.post("/generate", async (req, res) => {
   try {
     const dream = (req.body?.dream || "").trim();
+    const sketch = req.body?.sketch || ""; // 可选：用户画的几笔，只用来定构图
     if (!dream) return res.status(400).json({ error: "请输入梦境描述" });
 
     const style = drawStyle();
-    const interpreted = await interpretDream(dream); // POV 转换 + 噩梦转化
-    const prompt = buildPrompt(interpreted.scene, style.text);
+    // 两条通道互不依赖，并发跑：草图几乎不增加等待
+    const [interpreted, layout] = await Promise.all([
+      interpretDream(dream), // POV 转换 + 噩梦转化
+      sketch ? describeSketch(sketch) : Promise.resolve(""),
+    ]);
+    const prompt = buildPrompt(interpreted.scene, style.text, layout);
     console.log(
-      `风格:${style.key} 噩梦?:${interpreted.isNightmare} 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}`
+      `风格:${style.key} 噩梦?:${interpreted.isNightmare} 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}` +
+      (layout ? ` | 草图构图:${layout.slice(0, 60)}` : "")
     );
 
     const params = { model: MODEL, prompt, size: process.env.IMAGE_SIZE || "1024x1024", n: 1 };
@@ -138,6 +180,7 @@ app.post("/generate", async (req, res) => {
       isNightmare: interpreted.isNightmare,
       scene: interpreted.scene,
       tags: interpreted.tags,
+      layout, // 回传：让用户看见机器把草图读成了什么（读错了才好改）
       image: `data:image/png;base64,${b64}`,
     });
   } catch (err) {

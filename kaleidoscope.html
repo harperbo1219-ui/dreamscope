@@ -69,6 +69,11 @@
   .gal-imgs img{width:100%;height:100%;object-fit:cover;display:block}
   .gal-imgs .gal-kale{position:absolute;right:5px;bottom:5px;width:48%;height:48%;border-radius:50%;border:1px solid var(--line);background:transparent;object-fit:contain}
   .gal-dream{margin-top:7px;font-size:11px;line-height:1.45;color:var(--ink);max-height:48px;overflow:hidden}
+  /* 简笔画输入：深色界面里的一张「纸」，深墨浅纸也正好是视觉模型最认的格式 */
+  .sketch-bar{display:flex;gap:14px;width:min(92vw,720px);align-items:flex-start}
+  #sketch{width:190px;height:190px;flex:none;background:var(--ink);border:1px solid var(--line);border-radius:14px;cursor:crosshair;touch-action:none;display:block}
+  .sketch-side{display:flex;flex-direction:column;gap:9px;align-items:flex-start;flex:1;min-width:0}
+  .sketch-read{font-size:11px;line-height:1.6;color:var(--accent);word-break:break-word}
 </style>
 </head>
 <body>
@@ -77,8 +82,19 @@
   <div class="gen-bar">
     <textarea id="dream" placeholder="描述你的梦…例如：黄昏的海边，一只猫坐在旧木船上看星星"></textarea>
     <button id="bMic" title="点一下开始说，再点一下停止">🎤 说</button>
+    <button id="bSketch" title="画几笔告诉它「东西在哪、多大」——这是语言说不清的">✏️ 画几笔</button>
     <button id="bGen">✦ 生成并展开</button>
   </div>
+
+  <div class="sketch-bar" id="sketchBar" style="display:none">
+    <canvas id="sketch" width="512" height="512"></canvas>
+    <div class="sketch-side">
+      <div class="hint" style="text-align:left;max-width:none">画出<b>东西在哪、多大、谁压着谁</b>——语言说不清的那一维。<br>只作<b>构图参考</b>，画风仍由系统决定，不会照抄你的线条。</div>
+      <button id="bSketchClear">清空重画</button>
+      <div class="sketch-read" id="sketchRead"></div>
+    </div>
+  </div>
+
   <div class="genstatus" id="genStatus">写下梦境，点「生成并展开」——左边是 AI 原图，右边自动展开成万花筒</div>
 
   <div class="stage-row">
@@ -153,15 +169,35 @@ const styleNames={geometric:'几何海报',doodle:'手绘线描',softfocus:'柔�
 let currentStyle=null, currentScene='', currentTags=[], reviseCount=0;   // 修订上下文 + 当前标签
 let currentSeries=null, continuing=false;   // 当前梦的系列id + 是否处于「延续」状态
 const newSeriesId=()=> 's'+Date.now()+Math.floor(Math.random()*1000);
+// ----- 简笔画：语言说不清空间，几笔能。画板只管收笔迹，读构图交给后端 -----
+const sketchEl=document.getElementById('sketch'), sctx=sketchEl.getContext('2d');
+const bSketch=document.getElementById('bSketch'), sketchBar=document.getElementById('sketchBar');
+const bSketchClear=document.getElementById('bSketchClear'), sketchRead=document.getElementById('sketchRead');
+let sketchInked=false, sketching=false;
+function clearSketch(){ sctx.fillStyle='#e9e7df'; sctx.fillRect(0,0,sketchEl.width,sketchEl.height); sketchInked=false; sketchRead.textContent=''; }
+sctx.lineCap='round'; sctx.lineJoin='round'; sctx.lineWidth=8; sctx.strokeStyle='#15171f';
+clearSketch();
+// 指针事件：鼠标和触摸都吃，将来真要上触摸屏不用重写
+function sketchXY(e){ const r=sketchEl.getBoundingClientRect(); return [(e.clientX-r.left)*sketchEl.width/r.width,(e.clientY-r.top)*sketchEl.height/r.height]; }
+sketchEl.addEventListener('pointerdown',e=>{ sketching=true; sketchEl.setPointerCapture(e.pointerId); const [x,y]=sketchXY(e); sctx.beginPath(); sctx.moveTo(x,y); sctx.lineTo(x,y); sctx.stroke(); sketchInked=true; });
+sketchEl.addEventListener('pointermove',e=>{ if(!sketching) return; const [x,y]=sketchXY(e); sctx.lineTo(x,y); sctx.stroke(); });
+sketchEl.addEventListener('pointerup',()=>{ sketching=false; });
+sketchEl.addEventListener('pointercancel',()=>{ sketching=false; });
+bSketchClear.addEventListener('click',clearSketch);
+bSketch.addEventListener('click',()=>{ const open=sketchBar.style.display==='none'; sketchBar.style.display=open?'flex':'none'; bSketch.classList.toggle('active',open); });
+
 async function generateDream(){
   const dream=dreamEl.value.trim();
   if(!dream){ genStatus.textContent='先写点梦境吧～'; return; }
   if(continuing && lastBaseImageURL){ reviseImage(dream, 'continue'); return; }   // 继续模式：生成=在旧图上编辑
-  bGen.disabled=true; genStatus.textContent='正在抽风格、生成底图…（约 20 秒）';
+  const sketch = sketchInked ? sketchEl.toDataURL('image/png') : '';   // 画了才送，没画就当没这回事
+  bGen.disabled=true; genStatus.textContent = sketch ? '正在抽风格、读你的草图、生成底图…（约 20 秒）' : '正在抽风格、生成底图…（约 20 秒）';
   try{
-    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream})});
+    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream, sketch})});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'生成失败');
+    // 把机器读到的构图亮出来：读错了你才知道要改哪笔
+    sketchRead.textContent = data.layout ? '机器把你的草图读成：'+data.layout : (sketch ? '（草图没读出明确构图，这次按文字生成）' : '');
     currentStyle=data.style; currentScene=data.scene||''; currentTags=data.tags||[]; reviseCount=0;
     currentSeries=newSeriesId(); continuing=false;   // 全新生成 = 开一个新系列
     const img=new Image();
