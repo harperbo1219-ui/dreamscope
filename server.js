@@ -157,7 +157,12 @@ app.post("/generate", async (req, res) => {
     const sketch = req.body?.sketch || ""; // 可选：用户画的几笔，只用来定构图
     if (!dream) return res.status(400).json({ error: "请输入梦境描述" });
 
-    const style = drawStyle();
+    // 用户选定的画风；只认 STYLES 自己的键，其余（含空=随机）一律回退随机。
+    // 必须用 hasOwnProperty：STYLES["constructor"] / ["toString"] 这些继承来的键也是真值，会漏进来。
+    const want = req.body?.style;
+    const style = (typeof want === "string" && Object.prototype.hasOwnProperty.call(STYLES, want))
+      ? { key: want, text: STYLES[want] }
+      : drawStyle();
     // 两条通道互不依赖，并发跑：草图几乎不增加等待
     const [interpreted, layout] = await Promise.all([
       interpretDream(dream), // POV 转换 + 噩梦转化

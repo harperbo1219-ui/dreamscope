@@ -69,6 +69,10 @@
   .gal-imgs img{width:100%;height:100%;object-fit:cover;display:block}
   .gal-imgs .gal-kale{position:absolute;right:5px;bottom:5px;width:48%;height:48%;border-radius:50%;border:1px solid var(--line);background:transparent;object-fit:contain}
   .gal-dream{margin-top:7px;font-size:11px;line-height:1.45;color:var(--ink);max-height:48px;overflow:hidden}
+  /* 画风选择：选一次，之后所有新梦都用它，直到你改 */
+  .style-bar{display:flex;gap:7px;align-items:center;flex-wrap:wrap;width:min(92vw,720px)}
+  .style-bar .lab{font-size:11px;color:var(--mut);letter-spacing:.1em}
+  .style-chip{font-size:11px;padding:6px 11px;border-radius:99px}
   /* 简笔画输入：深色界面里的一张「纸」，深墨浅纸也正好是视觉模型最认的格式 */
   .sketch-bar{display:flex;gap:14px;width:min(92vw,720px);align-items:flex-start}
   #sketch{width:190px;height:190px;flex:none;background:var(--ink);border:1px solid var(--line);border-radius:14px;cursor:crosshair;touch-action:none;display:block}
@@ -84,6 +88,14 @@
     <button id="bMic" title="点一下开始说，再点一下停止">🎤 说</button>
     <button id="bSketch" title="画几笔告诉它「东西在哪、多大」——这是语言说不清的">✏️ 画几笔</button>
     <button id="bGen">✦ 生成并展开</button>
+  </div>
+
+  <div class="style-bar" id="styleBar">
+    <span class="lab">画风</span>
+    <button class="style-chip" data-style="" title="每个梦都抽一种，保留意外">🎲 随机</button>
+    <button class="style-chip" data-style="geometric" title="密集拼贴、几何色块、明快高调">◈ 几何拼贴</button>
+    <button class="style-chip" data-style="doodle" title="细铅笔线、童趣涂鸦、留白多">✎ 手绘涂鸦</button>
+    <button class="style-chip" data-style="softfocus" title="奶雾背景、无界渐变、柔软大色块">◍ 柔焦梦雾</button>
   </div>
 
   <div class="sketch-bar" id="sketchBar" style="display:none">
@@ -172,6 +184,17 @@ const styleNames={geometric:'几何海报',doodle:'手绘线描',softfocus:'柔�
 let currentStyle=null, currentScene='', currentTags=[], reviseCount=0;   // 修订上下文 + 当前标签
 let currentSeries=null, continuing=false;   // 当前梦的系列id + 是否处于「延续」状态
 const newSeriesId=()=> 's'+Date.now()+Math.floor(Math.random()*1000);
+// ----- 画风：选一次就一直用（存本地，刷新不丢）。空字符串 = 随机，保留意外 -----
+const STYLE_LS='ds_style';
+let chosenStyle = localStorage.getItem(STYLE_LS) || '';
+const styleChips=[...document.querySelectorAll('.style-chip')];
+function renderStyleChips(){ styleChips.forEach(b=>b.classList.toggle('active', b.dataset.style===chosenStyle)); }
+styleChips.forEach(b=>b.addEventListener('click',()=>{
+  chosenStyle=b.dataset.style; localStorage.setItem(STYLE_LS,chosenStyle); renderStyleChips();
+  genStatus.textContent = chosenStyle ? '画风已锁定 —— 之后每个新梦都用它，直到你改（修订和延续本来就跟着原图）' : '画风改回随机 —— 每个新梦都抽一种';
+}));
+renderStyleChips();
+
 // ----- 简笔画：语言说不清空间，几笔能。画板只管收笔迹，读构图交给后端 -----
 const sketchEl=document.getElementById('sketch'), sctx=sketchEl.getContext('2d');
 const bSketch=document.getElementById('bSketch'), sketchBar=document.getElementById('sketchBar');
@@ -205,7 +228,7 @@ async function generateDream(){
   const sketch = sketchInked ? sketchEl.toDataURL('image/png') : '';   // 画了才送，没画就当没这回事
   bGen.disabled=true; genStatus.textContent = sketch ? '正在抽风格、读你的草图、生成底图…（约 20 秒）' : '正在抽风格、生成底图…（约 20 秒）';
   try{
-    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream, sketch})});
+    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream, sketch, style:chosenStyle})});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'生成失败');
     // 把机器读到的构图亮出来：读错了你才知道要改哪笔
