@@ -90,7 +90,10 @@
     <canvas id="sketch" width="512" height="512"></canvas>
     <div class="sketch-side">
       <div class="hint" style="text-align:left;max-width:none">画出<b>东西在哪、多大、谁压着谁</b>——语言说不清的那一维。<br>只作<b>构图参考</b>，画风仍由系统决定，不会照抄你的线条。</div>
-      <button id="bSketchClear">清空重画</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="bSketchClear">清空重画</button>
+        <button id="bReSketch" title="已有图时：保持画风不动，只把画面重新排成你画的样子">🖌 按这张草图重排</button>
+      </div>
       <div class="sketch-read" id="sketchRead"></div>
     </div>
   </div>
@@ -173,18 +176,27 @@ const newSeriesId=()=> 's'+Date.now()+Math.floor(Math.random()*1000);
 const sketchEl=document.getElementById('sketch'), sctx=sketchEl.getContext('2d');
 const bSketch=document.getElementById('bSketch'), sketchBar=document.getElementById('sketchBar');
 const bSketchClear=document.getElementById('bSketchClear'), sketchRead=document.getElementById('sketchRead');
-let sketchInked=false, sketching=false;
-function clearSketch(){ sctx.fillStyle='#e9e7df'; sctx.fillRect(0,0,sketchEl.width,sketchEl.height); sketchInked=false; sketchRead.textContent=''; }
+const bReSketch=document.getElementById('bReSketch');
+// sketchDirty：自上次提交后有没有重画过。没重画就不让草图介入修订，否则纯说话的修订会被旧草图误伤
+let sketchInked=false, sketching=false, sketchDirty=false;
+function clearSketch(){ sctx.fillStyle='#e9e7df'; sctx.fillRect(0,0,sketchEl.width,sketchEl.height); sketchInked=false; sketchDirty=false; sketchRead.textContent=''; }
 sctx.lineCap='round'; sctx.lineJoin='round'; sctx.lineWidth=8; sctx.strokeStyle='#15171f';
 clearSketch();
 // 指针事件：鼠标和触摸都吃，将来真要上触摸屏不用重写
 function sketchXY(e){ const r=sketchEl.getBoundingClientRect(); return [(e.clientX-r.left)*sketchEl.width/r.width,(e.clientY-r.top)*sketchEl.height/r.height]; }
-sketchEl.addEventListener('pointerdown',e=>{ sketching=true; sketchEl.setPointerCapture(e.pointerId); const [x,y]=sketchXY(e); sctx.beginPath(); sctx.moveTo(x,y); sctx.lineTo(x,y); sctx.stroke(); sketchInked=true; });
+sketchEl.addEventListener('pointerdown',e=>{ sketching=true; sketchEl.setPointerCapture(e.pointerId); const [x,y]=sketchXY(e); sctx.beginPath(); sctx.moveTo(x,y); sctx.lineTo(x,y); sctx.stroke(); sketchInked=true; sketchDirty=true; });
 sketchEl.addEventListener('pointermove',e=>{ if(!sketching) return; const [x,y]=sketchXY(e); sctx.lineTo(x,y); sctx.stroke(); });
 sketchEl.addEventListener('pointerup',()=>{ sketching=false; });
 sketchEl.addEventListener('pointercancel',()=>{ sketching=false; });
 bSketchClear.addEventListener('click',clearSketch);
 bSketch.addEventListener('click',()=>{ const open=sketchBar.style.display==='none'; sketchBar.style.display=open?'flex':'none'; bSketch.classList.toggle('active',open); });
+// 一句话不说、只改构图，也是一次合法的修订
+bReSketch.addEventListener('click',()=>{
+  if(!lastBaseImageURL){ genStatus.textContent='还没有图可改——先写个梦「✦ 生成并展开」'; return; }
+  if(!sketchInked){ genStatus.textContent='先在画板上画几笔，再点这里'; return; }
+  sketchDirty=true;             // 明确点了这个按钮 = 就是要让草图介入
+  reviseImage('', 'revise');
+});
 
 async function generateDream(){
   const dream=dreamEl.value.trim();
@@ -198,6 +210,7 @@ async function generateDream(){
     if(!r.ok) throw new Error(data.error||'生成失败');
     // 把机器读到的构图亮出来：读错了你才知道要改哪笔
     sketchRead.textContent = data.layout ? '机器把你的草图读成：'+data.layout : (sketch ? '（草图没读出明确构图，这次按文字生成）' : '');
+    sketchDirty=false;   // 已消费；接下来纯说话的修订不该再被这张草图影响
     currentStyle=data.style; currentScene=data.scene||''; currentTags=data.tags||[]; reviseCount=0;
     currentSeries=newSeriesId(); continuing=false;   // 全新生成 = 开一个新系列
     const img=new Image();
@@ -219,13 +232,16 @@ bGen.addEventListener('click',generateDream);
 // ----- 修订：图待批准时再说话 = 提改进意见 -> /revise 锁风格重出图（最多3次）-----
 async function reviseImage(advice, mode){
   if(!lastBaseImageURL) return;
+  const sketch = (sketchInked && sketchDirty) ? sketchEl.toDataURL('image/png') : '';  // 只有重画过，绘图才介入
   bGen.disabled=true;
-  genStatus.textContent = (mode==='continue') ? '正在延续这个梦…（约 20 秒）' : '正在按你的意见修订…（约 20 秒）';
+  genStatus.textContent = (mode==='continue') ? '正在延续这个梦…（约 20 秒）'
+    : (sketch ? '正在按你画的新构图重排…（约 20 秒）' : '正在按你的意见修订…（约 20 秒）');
   try{
     const r=await fetch('/revise',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode})});
+      body:JSON.stringify({style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode, sketch})});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'处理失败');
+    if(sketch){ sketchDirty=false; sketchRead.textContent = data.layout ? '机器把你的草图读成：'+data.layout : '（草图没读出明确构图，这次只按你说的改）'; }
     const img=new Image();
     img.onload=()=>{
       stageS.setImage(img); stageK.setImage(BLANK_TEX); pendingApproveImg=img;

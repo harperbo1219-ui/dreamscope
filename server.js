@@ -218,12 +218,24 @@ app.post("/tag", async (req, res) => {
 // ---------- 修订/延续：真·图生图——拿旧图当画布，按指令编辑（不选风格，风格随原图）----------
 app.post("/revise", async (req, res) => {
   try {
-    const { image, advice, mode } = req.body || {};
-    if (!image || !advice) return res.status(400).json({ error: "缺少图片或意见" });
-    const prefix = mode === "continue"
-      ? "在保持这张图的画风、配色、构图和主体不变的基础上，让这个梦继续发展、自然演变："
-      : "在保持这张图的画风、配色与整体构图不变的前提下，只按要求修改：";
-    const editPrompt = prefix + advice + "。保持抽象梦境风格，画面里不要任何文字、不要人脸。";
+    const { image, advice, mode, sketch } = req.body || {};
+    // 光重画草图、一句话不说，也是一次合法的修订
+    if (!image || !(advice || sketch)) return res.status(400).json({ error: "缺少图片，或既没意见也没草图" });
+
+    // 分工：语言改内容，绘图改构图 —— 画风两边都不许动
+    const layout = sketch ? await describeSketch(sketch) : "";
+    const tail = "。保持抽象梦境风格，画面里不要任何文字、不要人脸。";
+    let editPrompt;
+    if (layout) {
+      // 重画了草图 = 他要动空间。此时「保持构图不变」必须让位，但画风照旧。
+      editPrompt = `保持这张图的画风、配色与笔触完全不变，但把画面重新安排成：${layout}`
+        + (advice ? `。同时：${advice}` : "") + tail;
+    } else {
+      const prefix = mode === "continue"
+        ? "在保持这张图的画风、配色、构图和主体不变的基础上，让这个梦继续发展、自然演变："
+        : "在保持这张图的画风、配色与整体构图不变的前提下，只按要求修改：";
+      editPrompt = prefix + advice + tail;
+    }
 
     const body = { model: MODEL, prompt: editPrompt, image, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1 };
     const r = await imageFetch(IMAGE_API_BASE + "/images/generations", {
@@ -235,8 +247,9 @@ app.post("/revise", async (req, res) => {
     if (!r.ok) throw new Error(data?.error?.message || ("HTTP " + r.status));
     const b64 = data?.data?.[0]?.b64_json;
     if (!b64) throw new Error("未返回图片（此出图模型可能不支持图生图）");
-    console.log(`编辑(${mode || "revise"}): ${String(advice).slice(0, 30)}`);
-    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt });
+    console.log(`编辑(${mode || "revise"}): ${String(advice || "(只改构图)").slice(0, 30)}` +
+      (layout ? ` | 新构图:${layout.slice(0, 40)}` : ""));
+    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout });
   } catch (err) {
     console.error("修订/延续失败:", err.message);
     res.status(500).json({ error: err.message });
