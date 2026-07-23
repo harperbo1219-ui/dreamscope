@@ -69,6 +69,8 @@
   .gal-imgs img{width:100%;height:100%;object-fit:cover;display:block}
   .gal-imgs .gal-kale{position:absolute;right:5px;bottom:5px;width:48%;height:48%;border-radius:50%;border:1px solid var(--line);background:transparent;object-fit:contain}
   .gal-dream{margin-top:7px;font-size:11px;line-height:1.45;color:var(--ink);max-height:48px;overflow:hidden}
+  /* 梦境动画：独立展示屏，视频好了才现身 */
+  .video-panel video{width:min(82vw,420px);aspect-ratio:1/1;object-fit:contain;border-radius:16px;background:#000;display:block}
   /* 画风选择：选一次，之后所有新梦都用它，直到你改 */
   .style-bar{display:flex;gap:7px;align-items:center;flex-wrap:wrap;width:min(92vw,720px)}
   .style-bar .lab{font-size:11px;color:var(--mut);letter-spacing:.1em}
@@ -122,7 +124,13 @@
     <button id="bRand">随机测试底图</button>
     <button id="bPause">⏸ 暂停动画</button>
     <button id="bSave">💾 收藏</button>
+    <button id="bAnim" title="用这张图当首帧和尾帧，生成5秒可循环的轻柔动画">🎬 让梦动起来</button>
     <button id="bContinue" style="display:none">🧵 继续这个梦</button>
+  </div>
+
+  <div class="panel video-panel" id="videoPanel" style="display:none">
+    <video id="dreamVideo" loop muted playsinline controls></video>
+    <div class="cap" id="videoCap">梦境动画</div>
   </div>
   <div class="hint">也可以把图片<b>拖到右边圆盘</b>里，或点「载入底图」手动换图 · 在圆盘上<b>左右拖动 = 旋转万花筒</b></div>
 
@@ -183,7 +191,32 @@ const genStatus=document.getElementById('genStatus');
 const styleNames={geometric:'几何海报',doodle:'手绘线描',softfocus:'柔焦渐变'};
 let currentStyle=null, currentScene='', currentTags=[], reviseCount=0;   // 修订上下文 + 当前标签
 let currentSeries=null, continuing=false;   // 当前梦的系列id + 是否处于「延续」状态
+// 生成那一刻的快照。语音是覆盖式输入，收藏时输入框里可能已是修订意见——不快照，原梦就丢了
+let originalDream='', reviseHistory=[], currentLayout='', sketchSnap='';
 const newSeriesId=()=> 's'+Date.now()+Math.floor(Math.random()*1000);
+// ----- 梦境动画：同一张图当首帧+尾帧 -> 走一圈回到原点，天然无缝循环 -----
+const bAnim=document.getElementById('bAnim'), videoPanel=document.getElementById('videoPanel');
+const dreamVideo=document.getElementById('dreamVideo'), videoCap=document.getElementById('videoCap');
+let animTimer=null;
+bAnim.addEventListener('click', async()=>{
+  if(!lastBaseImageURL){ genStatus.textContent='先生成一张底图，再让它动起来'; return; }
+  bAnim.disabled=true; videoPanel.style.display='flex';
+  videoCap.textContent='动画生成中…（约 1-3 分钟，好了会自动循环播放）';
+  try{
+    const r=await fetch('/animate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:lastBaseImageURL})});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||'提交失败');
+    clearInterval(animTimer);
+    animTimer=setInterval(async()=>{
+      try{
+        const q=await fetch('/animate/'+encodeURIComponent(d.taskId)); const s=await q.json();
+        if(!q.ok) throw new Error(s.error||'查询失败');
+        if(s.status==='succeeded'&&s.video){ clearInterval(animTimer); dreamVideo.src=s.video; dreamVideo.play().catch(()=>{}); videoCap.textContent='梦境动画 · 5秒循环（临时链接，约24小时内有效）'; bAnim.disabled=false; }
+        else if(s.status==='failed'){ throw new Error(s.error||'生成失败'); }
+      }catch(e){ clearInterval(animTimer); videoCap.textContent='动画失败：'+e.message; bAnim.disabled=false; }
+    },5000);
+  }catch(e){ videoCap.textContent='动画失败：'+e.message; bAnim.disabled=false; }
+});
+
 // ----- 画风：选一次就一直用（存本地，刷新不丢）。空字符串 = 随机，保留意外 -----
 const STYLE_LS='ds_style';
 let chosenStyle = localStorage.getItem(STYLE_LS) || '';
@@ -234,6 +267,9 @@ async function generateDream(){
     // 把机器读到的构图亮出来：读错了你才知道要改哪笔
     sketchRead.textContent = data.layout ? '机器把你的草图读成：'+data.layout : (sketch ? '（草图没读出明确构图，这次按文字生成）' : '');
     sketchDirty=false;   // 已消费；接下来纯说话的修订不该再被这张草图影响
+    // 快照本次生成的输入：原梦、构图、草图缩略图；修订史清零
+    originalDream=dream; reviseHistory=[]; currentLayout=data.layout||'';
+    sketchSnap = sketch ? await downscale(sketch,128) : '';
     currentStyle=data.style; currentScene=data.scene||''; currentTags=data.tags||[]; reviseCount=0;
     currentSeries=newSeriesId(); continuing=false;   // 全新生成 = 开一个新系列
     const img=new Image();
@@ -265,6 +301,11 @@ async function reviseImage(advice, mode){
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'处理失败');
     if(sketch){ sketchDirty=false; sketchRead.textContent = data.layout ? '机器把你的草图读成：'+data.layout : '（草图没读出明确构图，这次只按你说的改）'; }
+    // 记录这一步改了什么；延续 = 新的一条作品，快照重来
+    if(mode==='continue'){ originalDream=advice; reviseHistory=[]; }
+    else reviseHistory.push({ advice: advice||'', layout: data.layout||'' });
+    if(data.layout) currentLayout=data.layout;
+    if(sketch) sketchSnap=await downscale(sketch,128);
     const img=new Image();
     img.onload=()=>{
       stageS.setImage(img); stageK.setImage(BLANK_TEX); pendingApproveImg=img;
@@ -485,7 +526,9 @@ async function saveCurrent(){
   try{
     const img=await downscale(lastBaseImageURL, 512);
     if(!currentSeries) currentSeries=newSeriesId();
-    gallery.unshift({ dream:(dreamEl.value||'').trim(), img, t:Date.now(), tags:(currentTags||[]).slice(), series:currentSeries, scene:currentScene||'', style:currentStyle||null });
+    // 存快照的原梦，不存输入框——语音覆盖式输入下，框里此刻可能是最后一句修订意见
+    gallery.unshift({ dream:(originalDream||dreamEl.value||'').trim(), img, t:Date.now(), tags:(currentTags||[]).slice(), series:currentSeries, scene:currentScene||'', style:currentStyle||null,
+      revisions:reviseHistory.slice(), sketch:sketchSnap||null, layout:currentLayout||null });
     if(gallery.length>30) gallery=gallery.slice(0,30);
     persistGallery(); renderGallery();
     genStatus.textContent = approving ? '✓ 已批准收藏，万花筒展开' : '✓ 已收藏（点画廊可重新展开）';

@@ -261,6 +261,57 @@ app.post("/revise", async (req, res) => {
   }
 });
 
+// ---------- 让梦动起来：图 → 5秒动画（火山方舟 Seedance，异步任务制）----------
+// 同一张图既当首帧又当尾帧 -> 动画走一圈回到原点，天然可无缝循环。
+// 中间只做轻柔的环境动效（植物摇曳、光晕呼吸），不改构图、不切镜。
+const VIDEO_MODEL = process.env.VIDEO_MODEL || "doubao-seedance-1-0-lite-i2v-250428";
+const TASKS_URL = IMAGE_API_BASE + "/contents/generations/tasks";
+
+app.post("/animate", async (req, res) => {
+  try {
+    const { image, motion } = req.body || {};
+    if (!image) return res.status(400).json({ error: "缺少图片" });
+    const text =
+      (motion ? motion + "。" : "") +
+      "保持画面构图、配色与画风完全不变，只加入轻柔的环境动态：植物轻轻摇曳，光晕缓慢呼吸，雾气与水面微微流动。梦幻、舒缓、连续，不切换镜头，不出现新物体。 --resolution 720p --duration 5 --camerafixed true";
+    const body = {
+      model: VIDEO_MODEL,
+      content: [
+        { type: "text", text },
+        { type: "image_url", image_url: { url: image }, role: "first_frame" },
+        { type: "image_url", image_url: { url: image }, role: "last_frame" },
+      ],
+    };
+    const r = await imageFetch(TASKS_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + IMAGE_KEY },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data?.error?.message || ("HTTP " + r.status));
+    console.log("动画任务已提交:", data.id);
+    res.json({ taskId: data.id });
+  } catch (err) {
+    console.error("提交动画任务失败:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get("/animate/:id", async (req, res) => {
+  try {
+    const r = await imageFetch(TASKS_URL + "/" + encodeURIComponent(req.params.id), {
+      headers: { Authorization: "Bearer " + IMAGE_KEY },
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data?.error?.message || ("HTTP " + r.status));
+    // 注意：video_url 是方舟的临时链接（约24小时有效），只用于当场播放，不存画廊
+    res.json({ status: data.status, video: data?.content?.video_url || null, error: data?.error?.message || null });
+  } catch (err) {
+    console.error("查询动画任务失败:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 const PORT = process.env.PORT || 3000;
 const server = app.listen(PORT, () =>
   console.log(`DreamScope 运行中 → http://localhost:${PORT}`)
