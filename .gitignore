@@ -10,3 +10,6 @@ _*.mjs
 *.bak
 .DS_Store
 .claude/
+
+# 埋点数据（本地私有，观众数据不上传）
+metrics.jsonl

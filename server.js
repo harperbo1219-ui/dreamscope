@@ -1,4 +1,5 @@
 import express from "express";
+import { appendFileSync } from "fs";
 import OpenAI from "openai";
 import { WebSocketServer } from "ws";
 import { fetch as undiciFetch, setGlobalDispatcher, ProxyAgent } from "undici";
@@ -292,6 +293,30 @@ app.post("/tag", async (req, res) => {
     res.json({ tags: normTags(out.tags) });
   } catch (err) {
     console.error("打标签失败:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- 埋点：每个梦一条 journey，追加写本地 metrics.jsonl ----------
+// 白名单收字段：只留数字与枚举，梦境文字永远不进指标文件（观众隐私）。查看：node stats.mjs
+app.post("/metrics", (req, res) => {
+  try {
+    const b = req.body || {};
+    const row = {
+      at: new Date().toISOString(),
+      style: String(b.style || ""), nightmare: !!b.nightmare, sketch: !!b.sketch,
+      rounds: Number(b.rounds) || 0, revises: Number(b.revises) || 0,
+      via: b.via ? String(b.via).slice(0, 12) : null,
+      anim: !!b.anim, morph: !!b.morph,
+      reflect: b.reflect ? String(b.reflect).slice(0, 12) : null,
+      continued: !!b.continued,
+      outcome: String(b.outcome || "").slice(0, 12),
+      seconds: Number(b.seconds) || 0,
+    };
+    appendFileSync("metrics.jsonl", JSON.stringify(row) + "\n");
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("埋点写入失败:", err.message);
     res.status(500).json({ error: err.message });
   }
 });
