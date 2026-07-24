@@ -71,6 +71,7 @@
   .gal-dream{margin-top:7px;font-size:11px;line-height:1.45;color:var(--ink);max-height:48px;overflow:hidden}
   /* 回声：画廊旧梦的意象呼应，一行淡淡的话 */
   .echo{font-size:12px;line-height:1.6;color:var(--accent);text-align:center;max-width:min(92vw,620px);font-style:italic}
+  .gal-morph{position:absolute;left:5px;top:5px;font-size:10px;background:var(--accent);color:#15131f;border-radius:6px;padding:1px 5px}
   /* 噩梦对话：状态栏下方的小对话框，AI一句/你一句 */
   .nm-chat{display:none;flex-direction:column;gap:7px;width:min(92vw,720px);font-size:12px;line-height:1.65;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;max-height:230px;overflow-y:auto}
   .nm-chat .ai{color:var(--accent)}
@@ -591,9 +592,10 @@ function cardHTML(i){
   const tags=(g.tags||[]).slice(0,4).map(t=>`<span class="gal-tag">${esc(t)}</span>`).join('');
   const si=seriesInfo[i];
   const badge=(si&&si.size>1)?`<span class="gal-series">🧵 续${si.pos}/${si.size}</span>`:'';
-  return `<div class="gal-card" data-i="${i}" title="点击重新展开成万花筒">
+  const morphBadge = g.morphFrom ? `<span class="gal-morph">🎞 蜕变</span>` : '';
+  return `<div class="gal-card" data-i="${i}" title="${g.morphFrom?'点击重放「噩梦→解法」蜕变':'点击重新展开成万花筒'}">
       <button class="gal-del" data-del="${i}" title="删除这条">×</button>
-      <div class="gal-imgs"><img src="${g.img}" alt="收藏的底图">${badge}</div>
+      <div class="gal-imgs"><img src="${g.img}" alt="收藏的底图">${badge}${morphBadge}</div>
       <div class="gal-dream">${esc(g.dream)||'—'}</div>
       <div class="gal-tags">${tags}</div>
       <div class="gal-date">${fmtDate(g.t)}</div>
@@ -641,13 +643,15 @@ async function saveCurrent(){
     const img=await downscale(lastBaseImageURL, 512);
     if(!currentSeries) currentSeries=newSeriesId();
     // 噩梦流程：先放入噩梦原貌（作为系列里更早的一帧），再放解法图——画廊里叠成「从噩梦到解法」
-    if(nmSnap && !nmMode){
-      gallery.unshift({ dream:((originalDream||'')+'（噩梦原貌）').trim(), img:nmSnap, t:Date.now()-1000, tags:(currentTags||[]).slice(), series:currentSeries, scene:'', style:currentStyle||null, nightmare:true });
+    const nmThumb = (nmSnap && !nmMode) ? nmSnap : null;   // 蜕变首帧：留给解法卡片，可随时重放
+    if(nmThumb){
+      gallery.unshift({ dream:((originalDream||'')+'（噩梦原貌）').trim(), img:nmThumb, t:Date.now()-1000, tags:(currentTags||[]).slice(), series:currentSeries, scene:'', style:currentStyle||null, nightmare:true });
       nmSnap=null;
     }
     // 存快照的原梦，不存输入框——语音覆盖式输入下，框里此刻可能是最后一句修订意见
+    // morphFrom：解法卡片带上噩梦帧 -> 点开可重放「噩梦→解法」蜕变（存两帧=记录整段变化，省 localStorage）
     gallery.unshift({ dream:(originalDream||dreamEl.value||'').trim(), img, t:Date.now(), tags:(currentTags||[]).slice(), series:currentSeries, scene:currentScene||'', style:currentStyle||null,
-      revisions:reviseHistory.slice(), sketch:sketchSnap||null, layout:currentLayout||null, echo:currentEcho||null });
+      revisions:reviseHistory.slice(), sketch:sketchSnap||null, layout:currentLayout||null, echo:currentEcho||null, morphFrom:nmThumb });
     if(gallery.length>30) gallery=gallery.slice(0,30);
     persistGallery(); renderGallery();
     if(approving) closeJourney('approved');
@@ -668,7 +672,8 @@ galEl.addEventListener('click', e=>{
     currentSeries=g.series||g.t; reviseCount=0; continuing=false;
     if(g.dream) dreamEl.value=g.dream;
     bContinue.style.display='';   // 显示「继续这个梦」
-    genStatus.textContent='✦ 已展开这个梦 — 想接着做梦？点「继续这个梦」再说新发展';
+    if(g.morphFrom){ nmFullImg=g.morphFrom; showMorph(g.morphFrom, g.img); genStatus.textContent='✦ 已展开这个梦 · 右侧重放「噩梦→解法」蜕变'; }
+    else genStatus.textContent='✦ 已展开这个梦 — 想接着做梦？点「继续这个梦」再说新发展';
   };
   img.src=g.img;
 });
