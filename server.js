@@ -270,13 +270,45 @@ const VIDEO_API_BASE = (process.env.VIDEO_BASE_URL || IMAGE_API_BASE).replace(/\
 const VIDEO_KEY = process.env.VIDEO_API_KEY || IMAGE_KEY;
 const IS_ZHIPU_VIDEO = VIDEO_API_BASE.includes("bigmodel");
 const VIDEO_MODEL = process.env.VIDEO_MODEL || (IS_ZHIPU_VIDEO ? "cogvideox-flash" : "doubao-seedance-2-0-mini-260615");
-const MOTION_TEXT = "保持画面构图、配色与画风完全不变，只加入轻柔的环境动态：植物轻轻摇曳，光晕缓慢呼吸，雾气与水面微微流动。梦幻、舒缓、连续，固定镜头不切换，不出现新物体。";
+// 动效前先看图：盲写的「植物摇曳」会让模型自由发挥（画面里未必有植物）。
+// 让视觉模型列出画面里真实存在的元素，动效提示词逐一点名 —— 动的只能是图里有的东西。
+async function describeImageForMotion(image) {
+  const system = `你在看一张梦境插画。列出画面里实际存在的 3-6 个主要元素，每个都带上位置和颜色（例如：中央偏上一轮淡黄色点状圆日；下方一丛粉绿色几何茎叶；右侧几块蓝白方格碎片）。只列画面里真实可见的，不要推测含义，不要发挥。严格返回 JSON：{"elements":["元素1","元素2"]}`;
+  try {
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: [
+          { type: "text", text: "列出这张图的主要元素。" },
+          { type: "image_url", image_url: { url: image } },
+        ]},
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.2,
+    });
+    const out = JSON.parse(r.choices[0].message.content);
+    return Array.isArray(out.elements) ? out.elements.filter(e => typeof e === "string").slice(0, 6) : [];
+  } catch (e) {
+    console.error("看图列元素失败，退回通用动效:", e.message);
+    return [];
+  }
+}
+
+function buildMotionText(elements, motion) {
+  const grounded = elements.length
+    ? `画面中有：${elements.join("；")}。让这些元素在原位做极轻柔的环境动态——细长形的轻轻摇曳，光点光晕缓慢呼吸明暗，碎片微微漂浮，其余保持静止。`
+    : `只加入极轻柔的环境动态：画面中已有的形状轻轻摇曳、光晕缓慢呼吸。`;
+  return (motion ? motion + "。" : "") + grounded +
+    "严格保持原图的构图、配色与画风；固定镜头，不推拉不平移；绝不添加画面中不存在的新元素、新生物或新光效；不切换场景。动作幅度小而舒缓，像呼吸一样。";
+}
 
 app.post("/animate", async (req, res) => {
   try {
     const { image, motion } = req.body || {};
     if (!image) return res.status(400).json({ error: "缺少图片" });
-    const text = (motion ? motion + "。" : "") + MOTION_TEXT;
+    const elements = await describeImageForMotion(image);   // 先看图，动效只点名图里有的东西
+    const text = buildMotionText(elements, motion);
     let url, body;
     if (IS_ZHIPU_VIDEO) {
       url = VIDEO_API_BASE + "/videos/generations";
@@ -299,8 +331,8 @@ app.post("/animate", async (req, res) => {
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data?.error?.message || ("HTTP " + r.status));
-    console.log(`动画任务已提交(${IS_ZHIPU_VIDEO ? "智谱" : "方舟"}):`, data.id);
-    res.json({ taskId: data.id });
+    console.log(`动画任务已提交(${IS_ZHIPU_VIDEO ? "智谱" : "方舟"}): ${data.id} | 元素: ${elements.join("；") || "(未识别，用通用动效)"}`);
+    res.json({ taskId: data.id, elements });   // 元素清单回传给前端亮出来：动的是什么、一目了然
   } catch (err) {
     console.error("提交动画任务失败:", err.message);
     res.status(500).json({ error: err.message });

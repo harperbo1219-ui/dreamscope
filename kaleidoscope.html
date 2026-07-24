@@ -213,6 +213,7 @@ bAnim.addEventListener('click', async()=>{
     const vimg=await downscale(lastBaseImageURL,1024);   // 视频参考图缩到1024：上传快，也避开体积上限
     const r=await fetch('/animate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:vimg})});
     const d=await r.json(); if(!r.ok) throw new Error(d.error||'提交失败');
+    if(d.elements&&d.elements.length) videoCap.textContent='将让这些动起来：'+d.elements.join('；')+'（生成中，约1-3分钟）';
     clearInterval(animTimer);
     animTimer=setInterval(async()=>{
       try{
