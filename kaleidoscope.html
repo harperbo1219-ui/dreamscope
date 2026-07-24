@@ -315,8 +315,10 @@ async function nmSend(text){
   nmAdd('user',text); nmHistory.push({role:'user',content:text}); nmRounds++;
   bGen.disabled=true;
   try{
+    // 45秒超时保护:接力方偶尔挂起,不设超时按钮会永久卡死
     const r=await fetch('/nightmare-chat',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({dream:nmDream, history:nmHistory, finalRound:nmRounds>=5})});
+      body:JSON.stringify({dream:nmDream, history:nmHistory, finalRound:nmRounds>=5}),
+      signal:AbortSignal.timeout(45000)});
     const d=await r.json(); if(!r.ok) throw new Error(d.error||'对话失败');
     nmAdd('assistant',d.reply); nmHistory.push({role:'assistant',content:d.reply});
     if(d.resolved && d.editInstruction){
