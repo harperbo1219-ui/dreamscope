@@ -148,6 +148,38 @@ This is a 1:1 square that will later be processed by a kaleidoscope shader, so d
 Dream: ${dream}`;
 }
 
+// ---------- Memory recall：画廊 → 回声。让画廊从「存储」变「会回忆」 ----------
+// 边界（写死进 prompt）：只提意象的重现，不做心理分析、不下结论、不问现实；呼应不够就返回空串。
+// 宁可沉默，不可硬凑——硬凑的「洞察」比没有更毁体验。server 无状态，摘要由前端随请求捎来。
+async function recallEcho(dream, tags, digest) {
+  if (!Array.isArray(digest) || digest.length < 2) return ""; // 旧梦太少，不值得回声
+  const past = digest.slice(0, 40)
+    .map(g => `- ${g.date || ""} 标签[${(g.tags || []).join(",")}] ${String(g.dream || "").slice(0, 50)}`)
+    .join("\n");
+  const system = `你在看一个人的梦境日记。规则：
+- 锚点是【刚出现的新梦】。只有当新梦里的某个意象（水、追逐、飞翔、某种动物、某个场所…）也在过去出现过，才算呼应。
+- 新梦里【没有】的元素，哪怕过去反复出现，也一律忽略、返回空串。绝不描述过去梦与梦之间的呼应。
+- 命中就用一句温柔的话点出「这个意象又出现了」以及它这次的变化，如「水已经是第三次出现了。上次你在下沉，这次你浮着。」
+- 绝不做心理分析、不下结论、不询问现实生活、不安慰说教。
+- 呼应不够明显（新梦的意象在过去只出现过一次或压根没出现，或只是泛泛相似）就返回空字符串——宁可沉默。
+严格 JSON：{"echo":"一句中文，或空字符串"}`;
+  try {
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: `过去的梦：\n${past}\n\n刚出现的新梦：标签[${(tags || []).join(",")}] ${dream}` },
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.5,
+    });
+    return String(JSON.parse(r.choices[0].message.content).echo || "").trim();
+  } catch (e) {
+    console.error("回声失败，静默:", e.message);
+    return "";
+  }
+}
+
 async function interpretDream(dream) {
   const system = `You prepare dreams for DreamScope, an app that turns dreams into gentle, colorful, emotionally soothing images.
 
@@ -273,6 +305,7 @@ app.post("/generate", async (req, res) => {
   try {
     const dream = (req.body?.dream || "").trim();
     const sketch = req.body?.sketch || ""; // 可选：用户画的几笔，只用来定构图
+    const digest = req.body?.digest || []; // 可选：前端捎来的画廊摘要，用于「回声」
     if (!dream) return res.status(400).json({ error: "请输入梦境描述" });
 
     // 用户选定的画风；只认 STYLES 自己的键，其余（含空=随机）一律回退随机。
@@ -295,9 +328,11 @@ app.post("/generate", async (req, res) => {
       interpreted = await interpretDream(dream);
       prompt = buildPrompt(interpreted.scene, style.text, layout);
     }
+    // 回声：与出图并发，找画廊里的意象呼应（找不到就是空串）
+    const echo = await recallEcho(dream, interpreted.tags, digest);
     console.log(
       `风格:${style.key} 噩梦?:${cls.isNightmare} 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}` +
-      (layout ? ` | 草图构图:${layout.slice(0, 60)}` : "")
+      (layout ? ` | 草图构图:${layout.slice(0, 60)}` : "") + (echo ? ` | 回声:${echo.slice(0, 40)}` : "")
     );
 
     const params = { model: MODEL, prompt, size: process.env.IMAGE_SIZE || "1024x1024", n: 1 };
@@ -327,6 +362,7 @@ app.post("/generate", async (req, res) => {
       tags: interpreted.tags,
       layout, // 回传：让用户看见机器把草图读成了什么（读错了才好改）
       reflection, // 自检结果也亮给用户：机器的反思本身是内容
+      echo, // 与画廊旧梦的意象呼应（可能为空）
       image: `data:image/png;base64,${b64}`,
     });
   } catch (err) {
@@ -389,9 +425,10 @@ app.post("/metrics", (req, res) => {
 // 边界：不诊断、不深挖创伤、不说教；结局必须来自 user 自己的意象；user 持续痛苦就温柔收尾不硬掰。
 app.post("/nightmare-chat", async (req, res) => {
   try {
-    const { dream, history = [], finalRound = false } = req.body || {};
+    const { dream, history = [], finalRound = false, echo = "" } = req.body || {};
     if (!dream) return res.status(400).json({ error: "缺少梦境" });
-    const system = `你是 DreamScope 梦境装置里的温柔向导。用户刚讲了一个噩梦：「${dream}」，它已被如实画了下来。你的任务：通过简短对话，和用户一起重构这个噩梦的意义，引导它走向一个由用户自己想出的、温暖或有力量的结局。
+    const echoLine = echo ? `\n\n你还留意到梦境日记里的一个呼应：「${echo}」。如果自然，可以在某一轮里轻轻提起它（如「上次梦里那盏灯，这次也可以带上吗？」），但绝不强行、不分析、不说教。` : "";
+    const system = `你是 DreamScope 梦境装置里的温柔向导。用户刚讲了一个噩梦：「${dream}」，它已被如实画了下来。你的任务：通过简短对话，和用户一起重构这个噩梦的意义，引导它走向一个由用户自己想出的、温暖或有力量的结局。${echoLine}
 
 规则：
 - 每次只说一两句话，口吻温暖、具体、带一点点玩心；通常以一个引导性的问题结尾（如「如果朋友和你在一起，是不是就能一起面对了？」）

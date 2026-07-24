@@ -69,6 +69,8 @@
   .gal-imgs img{width:100%;height:100%;object-fit:cover;display:block}
   .gal-imgs .gal-kale{position:absolute;right:5px;bottom:5px;width:48%;height:48%;border-radius:50%;border:1px solid var(--line);background:transparent;object-fit:contain}
   .gal-dream{margin-top:7px;font-size:11px;line-height:1.45;color:var(--ink);max-height:48px;overflow:hidden}
+  /* 回声：画廊旧梦的意象呼应，一行淡淡的话 */
+  .echo{font-size:12px;line-height:1.6;color:var(--accent);text-align:center;max-width:min(92vw,620px);font-style:italic}
   /* 噩梦对话：状态栏下方的小对话框，AI一句/你一句 */
   .nm-chat{display:none;flex-direction:column;gap:7px;width:min(92vw,720px);font-size:12px;line-height:1.65;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;max-height:230px;overflow-y:auto}
   .nm-chat .ai{color:var(--accent)}
@@ -123,6 +125,7 @@
   </div>
 
   <div class="genstatus" id="genStatus">写下梦境，点「生成并展开」——左边是 AI 原图，右边自动展开成万花筒</div>
+  <div class="echo" id="echo" style="display:none"></div>
   <div class="nm-chat" id="nmChat"></div>
 
   <div class="stage-row">
@@ -207,6 +210,9 @@ let currentStyle=null, currentScene='', currentTags=[], reviseCount=0;   // 修�
 let currentSeries=null, continuing=false;   // 当前梦的系列id + 是否处于「延续」状态
 // 生成那一刻的快照。语音是覆盖式输入，收藏时输入框里可能已是修订意见——不快照，原梦就丢了
 let originalDream='', reviseHistory=[], currentLayout='', sketchSnap='';
+let currentEcho='';   // 本次与画廊旧梦的意象呼应（可能为空）
+// 画廊摘要：只取文字/标签/日期喂给「回声」，绝不带缩略图（省流量、也无需图）
+function memoryDigest(){ try{ return gallery.slice(0,40).map(g=>({dream:(g.dream||'').slice(0,60), tags:(g.tags||[]).slice(), date:fmtDate(g.t)})); }catch(_){ return []; } }
 const newSeriesId=()=> 's'+Date.now()+Math.floor(Math.random()*1000);
 // ----- 梦境动画：同一张图当首帧+尾帧 -> 走一圈回到原点，天然无缝循环 -----
 const bAnim=document.getElementById('bAnim'), videoPanel=document.getElementById('videoPanel');
@@ -308,7 +314,7 @@ function closeJourney(outcome){
 }
 
 // ----- 噩梦对话：AI引导，结局必须由 user 自己说出来；解法图 = 在噩梦原图上 revise -----
-const nmChat=document.getElementById('nmChat');
+const nmChat=document.getElementById('nmChat'), echoEl=document.getElementById('echo');
 let nmMode=false, nmHistory=[], nmRounds=0, nmDream='', nmImgEl=null, nmSnap=null;
 function nmAdd(role,text){ const d=document.createElement('div'); d.className=(role==='assistant')?'ai':'me'; d.textContent=(role==='assistant'?'🌙 ':'🗣 ')+text; nmChat.appendChild(d); nmChat.scrollTop=1e9; }
 function enterNightmare(opener,imgEl){
@@ -327,7 +333,7 @@ async function nmSend(text){
   try{
     // 45秒超时保护:接力方偶尔挂起,不设超时按钮会永久卡死
     const r=await fetch('/nightmare-chat',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({dream:nmDream, history:nmHistory, finalRound:nmRounds>=5}),
+      body:JSON.stringify({dream:nmDream, history:nmHistory, finalRound:nmRounds>=5, echo:currentEcho}),
       signal:AbortSignal.timeout(45000)});
     const d=await r.json(); if(!r.ok) throw new Error(d.error||'对话失败');
     nmAdd('assistant',d.reply); nmHistory.push({role:'assistant',content:d.reply});
@@ -348,16 +354,17 @@ async function generateDream(){
   if(continuing && lastBaseImageURL){ reviseImage(dream, 'continue'); return; }   // 继续模式：生成=在旧图上编辑
   closeJourney('abandoned');   // 开新梦 = 上一个未收藏的旅程到此为止
   const sketch = sketchInked ? sketchEl.toDataURL('image/png') : '';   // 画了才送，没画就当没这回事
+  const digest = memoryDigest();   // 画廊摘要（只带文字/标签/日期，不带图），供服务端找「回声」
   bGen.disabled=true; genStatus.textContent = sketch ? '正在抽风格、读你的草图、生成底图…（约 20 秒）' : '正在抽风格、生成底图…（约 20 秒）';
   try{
-    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream, sketch, style:chosenStyle})});
+    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream, sketch, style:chosenStyle, digest})});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'生成失败');
     // 把机器读到的构图亮出来：读错了你才知道要改哪笔
     sketchRead.textContent = data.layout ? '机器把你的草图读成：'+data.layout : (sketch ? '（草图没读出明确构图，这次按文字生成）' : '');
     sketchDirty=false;   // 已消费；接下来纯说话的修订不该再被这张草图影响
     // 快照本次生成的输入：原梦、构图、草图缩略图；修订史清零
-    originalDream=dream; reviseHistory=[]; currentLayout=data.layout||'';
+    originalDream=dream; reviseHistory=[]; currentLayout=data.layout||''; currentEcho=data.echo||'';
     sketchSnap = sketch ? await downscale(sketch,128) : '';
     // 新旅程开始（只记数字与枚举）
     journey={ t0:Date.now(), style:data.style, nightmare:!!data.isNightmare, sketch:!!sketch,
@@ -378,6 +385,7 @@ async function generateDream(){
         const tip = rf ? (rf.pass ? '自检 ✓ ｜ ' : (rf.redone ? '自检发现「'+rf.problem+'」已自动重画 ｜ ' : '自检存疑但保留 ｜ ')) : '';
         genStatus.textContent=tip+'底图已生成 — 满意就点「💾 收藏」批准，右边才展开万花筒';
       }
+      if(currentEcho){ echoEl.textContent='🔮 '+currentEcho; echoEl.style.display='block'; } else echoEl.style.display='none';
     };
     img.onerror=()=>{ genStatus.textContent='底图加载失败'; };
     lastBaseImageURL=data.image;
@@ -639,7 +647,7 @@ async function saveCurrent(){
     }
     // 存快照的原梦，不存输入框——语音覆盖式输入下，框里此刻可能是最后一句修订意见
     gallery.unshift({ dream:(originalDream||dreamEl.value||'').trim(), img, t:Date.now(), tags:(currentTags||[]).slice(), series:currentSeries, scene:currentScene||'', style:currentStyle||null,
-      revisions:reviseHistory.slice(), sketch:sketchSnap||null, layout:currentLayout||null });
+      revisions:reviseHistory.slice(), sketch:sketchSnap||null, layout:currentLayout||null, echo:currentEcho||null });
     if(gallery.length>30) gallery=gallery.slice(0,30);
     persistGallery(); renderGallery();
     if(approving) closeJourney('approved');
