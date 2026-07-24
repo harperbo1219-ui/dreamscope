@@ -78,6 +78,9 @@
   /* 梦境动画：和原图、万花筒并排的第三格，视频好了才现身，尺寸与画布一致 */
   .video-panel video{width:min(82vw,340px);aspect-ratio:1/1;object-fit:contain;border-radius:16px;background:#000;display:block}
   .video-panel .cap{max-width:min(82vw,340px);text-align:center}
+  /* 噩梦蜕变：两张图叠放，上层(噩梦)缓缓溶解，露出下层(解法) —— 免费版蜕变，Seedance 开通前的兜底 */
+  #morphBox{position:relative;width:min(82vw,340px);aspect-ratio:1/1;cursor:pointer}
+  #morphBox img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:16px;display:block}
   /* 画风选择：选一次，之后所有新梦都用它，直到你改 */
   .style-bar{display:flex;gap:7px;align-items:center;flex-wrap:wrap;width:min(92vw,720px)}
   .style-bar .lab{font-size:11px;color:var(--mut);letter-spacing:.1em}
@@ -128,6 +131,9 @@
     <div class="panel video-panel" id="videoPanel" style="display:none">
       <!-- 不用原生 loop：ended 事件要留给交叉淡化来接管循环 -->
       <video id="dreamVideo" muted playsinline controls></video>
+      <div id="morphBox" style="display:none" title="点击重播蜕变">
+        <img id="morphBase" alt=""><img id="morphTop" alt="">
+      </div>
       <div class="cap" id="videoCap">梦境动画</div>
     </div>
   </div>
@@ -206,6 +212,26 @@ const newSeriesId=()=> 's'+Date.now()+Math.floor(Math.random()*1000);
 const bAnim=document.getElementById('bAnim'), videoPanel=document.getElementById('videoPanel');
 const dreamVideo=document.getElementById('dreamVideo'), videoCap=document.getElementById('videoCap');
 let animTimer=null;
+// ----- 噩梦蜕变（免费版）：噩梦图叠在解法图上，缓缓溶解 —— 你说出的结局，亲眼看它显形 -----
+// Seedance 首尾帧开通后可升级为真·AI 蜕变；此版零成本、终点精确。
+const morphBox=document.getElementById('morphBox'), morphBase=document.getElementById('morphBase'), morphTop=document.getElementById('morphTop');
+let morphTimer=null, nmFullImg=null;
+function morphCycle(){
+  morphTop.style.transition='none'; morphTop.style.opacity='1';           // 回到噩梦
+  // 不用 rAF：页面在后台时 rAF 会被冻结，溶解就永远启动不了；setTimeout 足够让浏览器先落地 opacity=1
+  setTimeout(()=>{
+    morphTop.style.transition='opacity 3.5s ease-in-out';
+    setTimeout(()=>{ morphTop.style.opacity='0'; }, 900);                 // 停 0.9s 再开始溶解
+  }, 60);
+}
+function showMorph(nightURL, resolveURL){
+  morphBase.src=resolveURL; morphTop.src=nightURL;
+  videoPanel.style.display='flex'; dreamVideo.style.display='none'; morphBox.style.display='block';
+  videoCap.textContent='噩梦 → 解法 · 蜕变（循环播放，点击重播）';
+  clearInterval(morphTimer); morphCycle(); morphTimer=setInterval(morphCycle, 7000);  // 0.9s噩梦+3.5s溶解+2.6s停解法
+}
+morphBox.addEventListener('click',()=>{ clearInterval(morphTimer); morphCycle(); morphTimer=setInterval(morphCycle,7000); });
+
 // 循环接缝的交叉淡化：免费的智谱只支持首帧，尾帧回不到起点；临近结尾淡出、回零后淡入，把跳变藏进一次呼吸里
 dreamVideo.style.transition='opacity .45s';
 dreamVideo.addEventListener('timeupdate',()=>{ if(dreamVideo.duration && dreamVideo.duration-dreamVideo.currentTime<0.5) dreamVideo.style.opacity='0.12'; });
@@ -214,6 +240,7 @@ dreamVideo.addEventListener('playing',()=>{ dreamVideo.style.opacity='1'; });
 
 bAnim.addEventListener('click', async()=>{
   if(!lastBaseImageURL){ genStatus.textContent='先生成一张底图，再让它动起来'; return; }
+  clearInterval(morphTimer); morphBox.style.display='none'; dreamVideo.style.display='block';   // 从蜕变手里接回第三格
   bAnim.disabled=true; videoPanel.style.display='flex';
   videoCap.textContent='动画生成中…（约 1-3 分钟，好了会自动循环播放）';
   try{
@@ -343,6 +370,7 @@ bGen.addEventListener('click',generateDream);
 // ----- 修订：图待批准时再说话 = 提改进意见 -> /revise 锁风格重出图（最多3次）-----
 async function reviseImage(advice, mode){
   if(!lastBaseImageURL) return;
+  if(mode==='resolve') nmFullImg=lastBaseImageURL;   // 留住噩梦全尺寸原图：蜕变动画的首帧
   const sketch = (sketchInked && sketchDirty) ? sketchEl.toDataURL('image/png') : '';  // 只有重画过，绘图才介入
   bGen.disabled=true;
   genStatus.textContent = (mode==='continue') ? '正在延续这个梦…（约 20 秒）'
@@ -363,7 +391,10 @@ async function reviseImage(advice, mode){
       stageS.setImage(img); stageK.setImage(BLANK_TEX); pendingApproveImg=img;
       currentScene=data.scene||currentScene; currentTags=data.tags||currentTags;
       if(mode==='continue'){ continuing=false; genStatus.textContent='✦ 梦的延续已生成 — 满意点「💾 收藏」存为同系列，或再说改进'; }
-      else if(mode==='resolve'){ genStatus.textContent='✨ 解法梦境已生成（左）— 点「💾 收藏」批准，噩梦与解法将存为同一系列'; }
+      else if(mode==='resolve'){
+        genStatus.textContent='✨ 解法梦境已生成（左），右侧正在播放蜕变 — 点「💾 收藏」批准，噩梦与解法将存为同一系列';
+        if(nmFullImg) showMorph(nmFullImg, data.image);   // 第三格自动播「噩梦→解法」溶解
+      }
       else { reviseCount++; genStatus.textContent='第 '+reviseCount+'/3 次修订完成 — 满意点「💾 收藏」批准，或再说一次继续改'; }
     };
     img.onerror=()=>{ genStatus.textContent='图加载失败'; };
