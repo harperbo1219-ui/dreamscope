@@ -374,7 +374,9 @@ async function generateDream(){
         enterNightmare(data.opener,img);          // 噩梦：如实展示 + 开启对话，门控移到解法图
       }else{
         pendingApproveImg=img;       // 待批准的底图
-        genStatus.textContent='底图已生成 — 满意就点「💾 收藏」批准，右边才展开万花筒';
+        const rf=data.reflection;
+        const tip = rf ? (rf.pass ? '自检 ✓ ｜ ' : (rf.redone ? '自检发现「'+rf.problem+'」已自动重画 ｜ ' : '自检存疑但保留 ｜ ')) : '';
+        genStatus.textContent=tip+'底图已生成 — 满意就点「💾 收藏」批准，右边才展开万花筒';
       }
     };
     img.onerror=()=>{ genStatus.textContent='底图加载失败'; };

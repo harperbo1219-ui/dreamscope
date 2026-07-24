@@ -214,6 +214,56 @@ Never interpret meaning, never name emotions, never guess what the dream is abou
   }
 }
 
+// ---------- Reflection 自评：出图后回头看一眼，明显失败才打回 ----------
+// 判定从宽是设计而非偷懒：审美归人（门控），机器只兜底事故（核心意象完全缺失/出现人脸文字）。
+// 误杀一次 = 多等20秒 + 多花一张图的钱，所以宁可放过不可错杀。REFLECT=off 可整体关闭（A/B 用）。
+async function critiqueImage(image, scene, isNightmare) {
+  const system = `You are a lenient quality check for DreamScope. Compare the image with the intended scene. FAIL only on clear accidents:
+1. The scene's core imagery is COMPLETELY missing (not merely stylized or abstract — abstract interpretation is expected and fine${isNightmare ? "; dark, oppressive, uneasy moods are intended here, never fail for darkness" : ""}).
+2. A human face with visible facial features, or legible text/letters, appears.
+Everything else passes. When failing, give "fix": one short Chinese img2img instruction to correct ONLY the problem.
+Intended scene: ${scene}
+Strict JSON: {"pass": true/false, "problem": "short Chinese, empty if pass", "fix": "short Chinese, empty if pass"}`;
+  try {
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: [
+          { type: "text", text: "Check this image against the intended scene." },
+          { type: "image_url", image_url: { url: image } },
+        ]},
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.1,
+    });
+    const out = JSON.parse(r.choices[0].message.content);
+    return { pass: !!out.pass, problem: out.problem || "", fix: out.fix || "" };
+  } catch (e) {
+    console.error("自评失败，视为通过:", e.message);
+    return { pass: true, problem: "", fix: "" };
+  }
+}
+
+// 自评打回时的一次性重画：img2img 只修问题，不动其余
+async function redoOnce(imageDataURL, fix) {
+  const body = {
+    model: MODEL,
+    prompt: "在保持这张图的画风、配色与整体构图不变的前提下，只修正以下问题：" + fix + "。保持抽象梦境风格，画面里不要任何文字、不要人脸。",
+    image: imageDataURL, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1,
+  };
+  const r = await imageFetch(IMAGE_API_BASE + "/images/generations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + IMAGE_KEY },
+    body: JSON.stringify(body),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data?.error?.message || ("HTTP " + r.status));
+  const b64 = data?.data?.[0]?.b64_json;
+  if (!b64) throw new Error("重画未返回图片");
+  return b64;
+}
+
 // ---------- 服务 ----------
 const app = express();
 app.use(express.json({ limit: "25mb" }));
@@ -253,7 +303,20 @@ app.post("/generate", async (req, res) => {
     const params = { model: MODEL, prompt, size: process.env.IMAGE_SIZE || "1024x1024", n: 1 };
     if (!MODEL.startsWith("gpt-image")) params.response_format = "b64_json"; // StepFun 等需显式要 b64
     const result = await imageClient.images.generate(params);
-    const b64 = result.data[0].b64_json;
+    let b64 = result.data[0].b64_json;
+
+    // Reflection：回头看一眼。打回则重画一次（硬上限1，防循环）；重画失败就用原图，绝不空手而归
+    let reflection = null;
+    if ((process.env.REFLECT || "on") !== "off") {
+      reflection = await critiqueImage(`data:image/png;base64,${b64}`, interpreted.scene, cls.isNightmare);
+      if (!reflection.pass && reflection.fix) {
+        console.log(`自检打回: ${reflection.problem} → 重画一次`);
+        try { b64 = await redoOnce(`data:image/png;base64,${b64}`, reflection.fix); reflection.redone = true; }
+        catch (e) { console.error("重画失败，保留原图:", e.message); reflection.redone = false; }
+      } else {
+        console.log("自检: 通过");
+      }
+    }
 
     // 返回 base64 data URL：同源，后续可直接喂给 canvas / WebGL 不会触发跨域污染
     res.json({
@@ -263,6 +326,7 @@ app.post("/generate", async (req, res) => {
       scene: interpreted.scene,
       tags: interpreted.tags,
       layout, // 回传：让用户看见机器把草图读成了什么（读错了才好改）
+      reflection, // 自检结果也亮给用户：机器的反思本身是内容
       image: `data:image/png;base64,${b64}`,
     });
   } catch (err) {
