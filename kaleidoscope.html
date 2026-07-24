@@ -129,7 +129,8 @@
   </div>
 
   <div class="panel video-panel" id="videoPanel" style="display:none">
-    <video id="dreamVideo" loop muted playsinline controls></video>
+    <!-- 不用原生 loop：ended 事件要留给交叉淡化来接管循环 -->
+    <video id="dreamVideo" muted playsinline controls></video>
     <div class="cap" id="videoCap">梦境动画</div>
   </div>
   <div class="hint">也可以把图片<b>拖到右边圆盘</b>里，或点「载入底图」手动换图 · 在圆盘上<b>左右拖动 = 旋转万花筒</b></div>
@@ -198,19 +199,26 @@ const newSeriesId=()=> 's'+Date.now()+Math.floor(Math.random()*1000);
 const bAnim=document.getElementById('bAnim'), videoPanel=document.getElementById('videoPanel');
 const dreamVideo=document.getElementById('dreamVideo'), videoCap=document.getElementById('videoCap');
 let animTimer=null;
+// 循环接缝的交叉淡化：免费的智谱只支持首帧，尾帧回不到起点；临近结尾淡出、回零后淡入，把跳变藏进一次呼吸里
+dreamVideo.style.transition='opacity .45s';
+dreamVideo.addEventListener('timeupdate',()=>{ if(dreamVideo.duration && dreamVideo.duration-dreamVideo.currentTime<0.5) dreamVideo.style.opacity='0.12'; });
+dreamVideo.addEventListener('ended',()=>{ dreamVideo.currentTime=0.02; dreamVideo.play().catch(()=>{}); });
+dreamVideo.addEventListener('playing',()=>{ dreamVideo.style.opacity='1'; });
+
 bAnim.addEventListener('click', async()=>{
   if(!lastBaseImageURL){ genStatus.textContent='先生成一张底图，再让它动起来'; return; }
   bAnim.disabled=true; videoPanel.style.display='flex';
   videoCap.textContent='动画生成中…（约 1-3 分钟，好了会自动循环播放）';
   try{
-    const r=await fetch('/animate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:lastBaseImageURL})});
+    const vimg=await downscale(lastBaseImageURL,1024);   // 视频参考图缩到1024：上传快，也避开体积上限
+    const r=await fetch('/animate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:vimg})});
     const d=await r.json(); if(!r.ok) throw new Error(d.error||'提交失败');
     clearInterval(animTimer);
     animTimer=setInterval(async()=>{
       try{
         const q=await fetch('/animate/'+encodeURIComponent(d.taskId)); const s=await q.json();
         if(!q.ok) throw new Error(s.error||'查询失败');
-        if(s.status==='succeeded'&&s.video){ clearInterval(animTimer); dreamVideo.src=s.video; dreamVideo.play().catch(()=>{}); videoCap.textContent='梦境动画 · 5秒循环（临时链接，约24小时内有效）'; bAnim.disabled=false; }
+        if(s.status==='succeeded'&&s.video){ clearInterval(animTimer); dreamVideo.src=s.video; dreamVideo.play().catch(()=>{}); videoCap.textContent='梦境动画 · 循环播放（链接短期有效，不入画廊）'; bAnim.disabled=false; }
         else if(s.status==='failed'){ throw new Error(s.error||'生成失败'); }
       }catch(e){ clearInterval(animTimer); videoCap.textContent='动画失败：'+e.message; bAnim.disabled=false; }
     },5000);

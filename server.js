@@ -261,35 +261,45 @@ app.post("/revise", async (req, res) => {
   }
 });
 
-// ---------- 让梦动起来：图 → 5秒动画（火山方舟 Seedance，异步任务制）----------
-// 同一张图既当首帧又当尾帧 -> 动画走一圈回到原点，天然可无缝循环。
+// ---------- 让梦动起来：图 → 5秒动画（异步任务制，供应商可插拔）----------
 // 中间只做轻柔的环境动效（植物摇曳、光晕呼吸），不改构图、不切镜。
-const VIDEO_MODEL = process.env.VIDEO_MODEL || "doubao-seedance-1-0-lite-i2v-250428";
-const TASKS_URL = IMAGE_API_BASE + "/contents/generations/tasks";
+// 两家接口形状不同，按 VIDEO_BASE_URL 自动识别：
+//   智谱 bigmodel（cogvideox-flash，免费）：只支持首帧，循环接缝由前端交叉淡化缓解
+//   火山方舟（Seedance）：同一张图当首帧+尾帧 -> 天然无缝循环，但按条收费
+const VIDEO_API_BASE = (process.env.VIDEO_BASE_URL || IMAGE_API_BASE).replace(/\/$/, "");
+const VIDEO_KEY = process.env.VIDEO_API_KEY || IMAGE_KEY;
+const IS_ZHIPU_VIDEO = VIDEO_API_BASE.includes("bigmodel");
+const VIDEO_MODEL = process.env.VIDEO_MODEL || (IS_ZHIPU_VIDEO ? "cogvideox-flash" : "doubao-seedance-2-0-mini-260615");
+const MOTION_TEXT = "保持画面构图、配色与画风完全不变，只加入轻柔的环境动态：植物轻轻摇曳，光晕缓慢呼吸，雾气与水面微微流动。梦幻、舒缓、连续，固定镜头不切换，不出现新物体。";
 
 app.post("/animate", async (req, res) => {
   try {
     const { image, motion } = req.body || {};
     if (!image) return res.status(400).json({ error: "缺少图片" });
-    const text =
-      (motion ? motion + "。" : "") +
-      "保持画面构图、配色与画风完全不变，只加入轻柔的环境动态：植物轻轻摇曳，光晕缓慢呼吸，雾气与水面微微流动。梦幻、舒缓、连续，不切换镜头，不出现新物体。 --resolution 720p --duration 5 --camerafixed true";
-    const body = {
-      model: VIDEO_MODEL,
-      content: [
-        { type: "text", text },
-        { type: "image_url", image_url: { url: image }, role: "first_frame" },
-        { type: "image_url", image_url: { url: image }, role: "last_frame" },
-      ],
-    };
-    const r = await imageFetch(TASKS_URL, {
+    const text = (motion ? motion + "。" : "") + MOTION_TEXT;
+    let url, body;
+    if (IS_ZHIPU_VIDEO) {
+      url = VIDEO_API_BASE + "/videos/generations";
+      body = { model: VIDEO_MODEL, prompt: text, image_url: image, with_audio: false };
+    } else {
+      url = VIDEO_API_BASE + "/contents/generations/tasks";
+      body = {
+        model: VIDEO_MODEL,
+        content: [
+          { type: "text", text: text + " --resolution 720p --duration 5 --camerafixed true" },
+          { type: "image_url", image_url: { url: image }, role: "first_frame" },
+          { type: "image_url", image_url: { url: image }, role: "last_frame" },
+        ],
+      };
+    }
+    const r = await imageFetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: "Bearer " + IMAGE_KEY },
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + VIDEO_KEY },
       body: JSON.stringify(body),
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data?.error?.message || ("HTTP " + r.status));
-    console.log("动画任务已提交:", data.id);
+    console.log(`动画任务已提交(${IS_ZHIPU_VIDEO ? "智谱" : "方舟"}):`, data.id);
     res.json({ taskId: data.id });
   } catch (err) {
     console.error("提交动画任务失败:", err.message);
@@ -299,13 +309,25 @@ app.post("/animate", async (req, res) => {
 
 app.get("/animate/:id", async (req, res) => {
   try {
-    const r = await imageFetch(TASKS_URL + "/" + encodeURIComponent(req.params.id), {
-      headers: { Authorization: "Bearer " + IMAGE_KEY },
-    });
+    const id = encodeURIComponent(req.params.id);
+    const url = IS_ZHIPU_VIDEO
+      ? VIDEO_API_BASE + "/async-result/" + id
+      : VIDEO_API_BASE + "/contents/generations/tasks/" + id;
+    const r = await imageFetch(url, { headers: { Authorization: "Bearer " + VIDEO_KEY } });
     const data = await r.json();
     if (!r.ok) throw new Error(data?.error?.message || ("HTTP " + r.status));
-    // 注意：video_url 是方舟的临时链接（约24小时有效），只用于当场播放，不存画廊
-    res.json({ status: data.status, video: data?.content?.video_url || null, error: data?.error?.message || null });
+    // 统一两家的状态语：succeeded / failed / 其它=进行中。视频链接都是短期有效，只当场播放，不存画廊
+    let status, video = null, error = null;
+    if (IS_ZHIPU_VIDEO) {
+      const s = data.task_status;
+      status = s === "SUCCESS" ? "succeeded" : s === "FAIL" ? "failed" : "running";
+      video = data?.video_result?.[0]?.url || null;
+    } else {
+      status = data.status;
+      video = data?.content?.video_url || null;
+      error = data?.error?.message || null;
+    }
+    res.json({ status, video, error });
   } catch (err) {
     console.error("查询动画任务失败:", err.message);
     res.status(500).json({ error: err.message });
