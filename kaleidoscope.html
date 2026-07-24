@@ -255,15 +255,22 @@ bAnim.addEventListener('click', async()=>{
     const vimg=await downscale(lastBaseImageURL,1024);   // 视频参考图缩到1024：上传快，也避开体积上限
     const r=await fetch('/animate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:vimg})});
     const d=await r.json(); if(!r.ok) throw new Error(d.error||'提交失败');
-    if(d.elements&&d.elements.length) videoCap.textContent='将让这些动起来：'+d.elements.join('；')+'（生成中，约1-3分钟）';
+    const elems = (d.elements&&d.elements.length) ? '将让这些动起来：'+d.elements.join('；')+' · ' : '';
+    const MAX_WAIT=360;   // 免费版偶尔很慢，6分钟兜底：仍未好就停轮询，但任务可能仍在跑
+    const t0=Date.now();
     clearInterval(animTimer);
+    const tick=()=>{ const s=Math.round((Date.now()-t0)/1000); videoCap.textContent=elems+'生成中… 已等 '+s+' 秒（免费版有时较慢，最多等 6 分钟）'; };
+    tick();
     animTimer=setInterval(async()=>{
+      const waited=Math.round((Date.now()-t0)/1000);
+      if(waited>=MAX_WAIT){ clearInterval(animTimer); videoCap.textContent='等太久了（超过6分钟）——免费视频服务这次可能在排队。可稍后重试，或换用 Seedance（config.env）'; bAnim.disabled=false; return; }
       try{
         const q=await fetch('/animate/'+encodeURIComponent(d.taskId)); const s=await q.json();
         if(!q.ok) throw new Error(s.error||'查询失败');
         if(s.status==='succeeded'&&s.video){ clearInterval(animTimer); dreamVideo.src=s.video; dreamVideo.play().catch(()=>{}); videoCap.textContent='梦境动画 · 循环播放（链接短期有效，不入画廊）'; bAnim.disabled=false; }
         else if(s.status==='failed'){ throw new Error(s.error||'生成失败'); }
-      }catch(e){ clearInterval(animTimer); videoCap.textContent='动画失败：'+e.message; bAnim.disabled=false; }
+        else tick();   // 仍在生成：刷新已等时长，让它看起来是活的
+      }catch(e){ clearInterval(animTimer); videoCap.textContent='动画失败：'+e.message+'（可重试）'; bAnim.disabled=false; }
     },5000);
   }catch(e){ videoCap.textContent='动画失败：'+e.message; bAnim.disabled=false; }
 });
