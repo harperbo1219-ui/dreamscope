@@ -509,14 +509,19 @@ const VIDEO_MODEL = process.env.VIDEO_MODEL || (IS_ZHIPU_VIDEO ? "cogvideox-flas
 // 动效前先看图：盲写的「植物摇曳」会让模型自由发挥（画面里未必有植物）。
 // 让视觉模型列出画面里真实存在的元素，动效提示词逐一点名 —— 动的只能是图里有的东西。
 async function describeImageForMotion(image) {
-  const system = `你在看一张梦境插画。列出画面里实际存在的 3-6 个主要元素，每个都带上位置和颜色（例如：中央偏上一轮淡黄色点状圆日；下方一丛粉绿色几何茎叶；右侧几块蓝白方格碎片）。只列画面里真实可见的，不要推测含义，不要发挥。严格返回 JSON：{"elements":["元素1","元素2"]}`;
+  // 分层：主体（画面里的主要形象/角色，动画时该有真正的动作）vs 背景（只做呼吸般的缓慢起伏）
+  const system = `你在看一张梦境插画。把画面里实际存在的元素分成两类，每个都带位置和颜色，只列真实可见的、不要推测含义：
+- subjects：1-3 个【主体/主要形象】，画面的视觉焦点或角色（如中央那只白猫、并肩的两个身影、一条大鱼）。
+- background：2-4 个【背景/环境元素】，衬托性的（如天上的星星、四周的植物、飘浮的碎片、光晕、雾气）。
+若画面很抽象、没有明显主体，subjects 可为空。
+严格返回 JSON：{"subjects":["..."],"background":["..."]}`;
   try {
     const r = await client.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
         { role: "system", content: system },
         { role: "user", content: [
-          { type: "text", text: "列出这张图的主要元素。" },
+          { type: "text", text: "把这张图的主体和背景分开列出。" },
           { type: "image_url", image_url: { url: image } },
         ]},
       ],
@@ -524,27 +529,36 @@ async function describeImageForMotion(image) {
       temperature: 0.2,
     });
     const out = JSON.parse(r.choices[0].message.content);
-    return Array.isArray(out.elements) ? out.elements.filter(e => typeof e === "string").slice(0, 6) : [];
+    const clean = a => (Array.isArray(a) ? a.filter(e => typeof e === "string") : []);
+    return { subjects: clean(out.subjects).slice(0, 3), background: clean(out.background).slice(0, 4) };
   } catch (e) {
-    console.error("看图列元素失败，退回通用动效:", e.message);
-    return [];
+    console.error("看图分层失败，退回通用动效:", e.message);
+    return { subjects: [], background: [] };
   }
 }
 
-function buildMotionText(elements, motion) {
-  const grounded = elements.length
-    ? `画面中有：${elements.join("；")}。让这些元素在原位做极轻柔的环境动态——细长形的轻轻摇曳，光点光晕缓慢呼吸明暗，碎片微微漂浮，其余保持静止。`
-    : `只加入极轻柔的环境动态：画面中已有的形状轻轻摇曳、光晕缓慢呼吸。`;
+function buildMotionText(layered, motion) {
+  const subjects = (layered && layered.subjects) || [];
+  const background = (layered && layered.background) || [];
+  let grounded;
+  if (subjects.length) {
+    // 主体：有生命感的动作；背景：呼吸般缓慢起伏
+    grounded = `画面的【主体】：${subjects.join("；")}——让它们活起来，做温柔而有生命感的动作（人物身影缓缓移动或摆手，动物轻轻走动或摆尾、眨动，主体随呼吸微微起伏），成为画面的运动焦点。`;
+    if (background.length) grounded += `画面的【背景/环境】：${background.join("；")}——只做极缓慢的呼吸般起伏（轻轻摇曳、光晕明暗、碎片微微漂浮），衬托主体、不喧宾夺主。`;
+  } else {
+    grounded = `画面偏抽象：让已有的形状与光晕做极缓慢的呼吸般起伏，轻轻摇曳、明暗流动。`;
+  }
   return (motion ? motion + "。" : "") + grounded +
-    "严格保持原图的构图、配色与画风；固定镜头，不推拉不平移；绝不添加画面中不存在的新元素、新生物或新光效；不切换场景。动作幅度小而舒缓，像呼吸一样。";
+    "严格保持原图的构图、配色与画风；固定镜头，不推拉不平移；绝不添加画面中不存在的新元素、新生物或新光效；不切换场景。整体舒缓、梦幻、连续。";
 }
 
 app.post("/animate", async (req, res) => {
   try {
     const { image, motion } = req.body || {};
     if (!image) return res.status(400).json({ error: "缺少图片" });
-    const elements = await describeImageForMotion(image);   // 先看图，动效只点名图里有的东西
-    const text = buildMotionText(elements, motion);
+    const layered = await describeImageForMotion(image);   // 先看图并分层：主体 vs 背景
+    const text = buildMotionText(layered, motion);
+    const elements = [...(layered.subjects || []), ...(layered.background || [])];   // 合并给前端亮出来
     let url, body;
     if (IS_ZHIPU_VIDEO) {
       url = VIDEO_API_BASE + "/videos/generations";
@@ -567,7 +581,7 @@ app.post("/animate", async (req, res) => {
     });
     const data = await r.json();
     if (!r.ok) throw new Error(data?.error?.message || ("HTTP " + r.status));
-    console.log(`动画任务已提交(${IS_ZHIPU_VIDEO ? "智谱" : "方舟"}): ${data.id} | 元素: ${elements.join("；") || "(未识别，用通用动效)"}`);
+    console.log(`动画任务已提交(${IS_ZHIPU_VIDEO ? "智谱" : "方舟"}): ${data.id} | 主体:[${(layered.subjects||[]).join("；")||"无"}] 背景:[${(layered.background||[]).join("；")||"无"}]`);
     res.json({ taskId: data.id, elements });   // 元素清单回传给前端亮出来：动的是什么、一目了然
   } catch (err) {
     console.error("提交动画任务失败:", err.message);
