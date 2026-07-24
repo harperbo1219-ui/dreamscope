@@ -1,5 +1,6 @@
 import express from "express";
 import { appendFileSync } from "fs";
+import { Readable } from "stream";
 import OpenAI from "openai";
 import { WebSocketServer } from "ws";
 import { fetch as undiciFetch, setGlobalDispatcher, ProxyAgent } from "undici";
@@ -598,6 +599,26 @@ app.get("/animate/:id", async (req, res) => {
   } catch (err) {
     console.error("查询动画任务失败:", err.message);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- 视频代理：把视频厂商的跨域视频转成同源，供 WebGL 当纹理（否则跨域污染崩溃）----------
+// 只允许已知的视频 CDN 主机，避免变成任意 URL 的开放代理（SSRF）。
+const VIDEO_HOST_OK = /(ufileos\.com|bigmodel\.cn|zhipu|volces\.com|aliyuncs\.com|myqcloud\.com)/i;
+app.get("/video-proxy", async (req, res) => {
+  try {
+    const url = String(req.query.url || "");
+    let host = "";
+    try { host = new URL(url).host; } catch { return res.status(400).send("bad url"); }
+    if (!/^https:\/\//.test(url) || !VIDEO_HOST_OK.test(host)) return res.status(403).send("host not allowed");
+    const r = await imageFetch(url);
+    if (!r.ok || !r.body) return res.status(r.status || 502).send("upstream " + (r.status || "no body"));
+    res.setHeader("Content-Type", r.headers.get("content-type") || "video/mp4");
+    const len = r.headers.get("content-length"); if (len) res.setHeader("Content-Length", len);
+    Readable.fromWeb(r.body).pipe(res);
+  } catch (err) {
+    console.error("视频代理失败:", err.message);
+    res.status(500).send(err.message);
   }
 });
 

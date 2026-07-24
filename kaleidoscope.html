@@ -267,7 +267,13 @@ bAnim.addEventListener('click', async()=>{
       try{
         const q=await fetch('/animate/'+encodeURIComponent(d.taskId)); const s=await q.json();
         if(!q.ok) throw new Error(s.error||'查询失败');
-        if(s.status==='succeeded'&&s.video){ clearInterval(animTimer); dreamVideo.src=s.video; dreamVideo.play().catch(()=>{}); videoCap.textContent='梦境动画 · 循环播放（链接短期有效，不入画廊）'; bAnim.disabled=false; }
+        if(s.status==='succeeded'&&s.video){ clearInterval(animTimer);
+          // 经我们的代理取视频 → 同源 → 可喂给 WebGL 当纹理（否则跨域污染）
+          const proxied='/video-proxy?url='+encodeURIComponent(s.video);
+          dreamVideo.src=proxied; dreamVideo.play().catch(()=>{});
+          // 视频一开始播就喂进万花筒（stageK）——frame() 每帧自动重传当前帧，万花筒随之流动
+          dreamVideo.addEventListener('playing',()=>stageK.setVideo(dreamVideo), {once:true});
+          videoCap.textContent='梦境动画 · 万花筒里已在流动（原视频见此格，右侧圆盘可转）'; bAnim.disabled=false; }
         else if(s.status==='failed'){ throw new Error(s.error||'生成失败'); }
         else tick();   // 仍在生成：刷新已等时长，让它看起来是活的
       }catch(e){ clearInterval(animTimer); videoCap.textContent='动画失败：'+e.message+'（可重试）'; bAnim.disabled=false; }

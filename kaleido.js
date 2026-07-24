@@ -151,17 +151,28 @@ function makeStage(canvas){
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-  let iw=512, ih=512;
+  let iw=512, ih=512, videoEl=null;
   function setImage(src){
+    videoEl=null;   // 静态图取消视频模式
     gl.bindTexture(gl.TEXTURE_2D,tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);
     iw=src.width||src.naturalWidth||512; ih=src.height||src.naturalHeight||512;
   }
+  // 视频模式：每帧把当前视频帧当纹理上传 —— 视频必须同源，否则跨域污染会让 WebGL 报错崩掉
+  function setVideo(v){ videoEl=v; if(v&&v.videoWidth){ iw=v.videoWidth; ih=v.videoHeight; } }
+  function clearVideo(){ videoEl=null; }
   function resize(){ const s=canvas.clientWidth; canvas.width=canvas.height=Math.round(s*DPR); }
   function draw(rot, now, shaderOn){
     gl.useProgram(prog); gl.viewport(0,0,canvas.width,canvas.height);
     gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+    // 视频模式：上传当前帧（readyState>=2 = 有可用帧）
+    if(videoEl && videoEl.readyState>=2){
+      gl.bindTexture(gl.TEXTURE_2D,tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+      try{ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,videoEl);
+        iw=videoEl.videoWidth||iw; ih=videoEl.videoHeight||ih; }catch(_){ videoEl=null; }  // 跨域污染等异常：退回静态，不崩
+    }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tex); gl.uniform1i(U('u_image'),0);
     gl.uniform2f(U('u_resolution'),canvas.width,canvas.height);
     gl.uniform2f(U('u_image_size'),iw,ih);
@@ -171,5 +182,5 @@ function makeStage(canvas){
     gl.uniform1f(U('u_filter_mode'),filterMode);
     gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
   }
-  return {setImage,resize,draw};
+  return {setImage,setVideo,clearVideo,resize,draw};
 }
