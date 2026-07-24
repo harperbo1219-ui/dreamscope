@@ -80,6 +80,73 @@ function stemTag(s){ s = String(s).toLowerCase().trim(); if (s.length > 3 && s.e
 // 归一后只保留词表内的词，最多 6 个
 function normTags(arr){ return Array.isArray(arr) ? [...new Set(arr.map(stemTag).filter(t => VOCAB_SET.has(t)))].slice(0, 6) : []; }
 
+// ---------- Prompt 1：只判定，不转译 ----------
+async function classifyDream(dream) {
+  const system = `判断这段梦境是否属于噩梦/令人不安的梦。出现追逐、怪物、黑暗中的威胁、危险、坠落、被困、失去、分离、恐慌、暴力、死亡等恐惧或痛苦体验，即算噩梦。只判定，不解释。严格返回 JSON：{"isNightmare": true 或 false}`;
+  try {
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [ { role: "system", content: system }, { role: "user", content: dream } ],
+      response_format: { type: "json_object" },
+      temperature: 0,
+    });
+    return { isNightmare: !!JSON.parse(r.choices[0].message.content).isNightmare };
+  } catch (e) {
+    console.error("判定失败，按美梦处理:", e.message);
+    return { isNightmare: false };
+  }
+}
+
+// ---------- 噩梦分支：忠实呈现，不美化 ----------
+// 「被看见」本身是直面的第一步。恐惧用剪影、暗影、压迫感表达——梦境式的怕，不是血腥的怕。
+// 顺便让它写好对话的开场白：一句接住情绪 + 一个引导性的问题（意象排练疗法的路子）。
+async function interpretNightmare(dream) {
+  const system = `You prepare dreams for DreamScope. This dream is frightening — depict it HONESTLY. Do NOT soften, replace or reassure.
+
+Output ONE vivid visual scene following ALL rules:
+1. POINT OF VIEW: only what the dreamer sees through their own eyes; never the dreamer's own body or face.
+2. Depict the frightening presence faithfully — as dark silhouettes, looming shapes, shadows, oppressive scale — keeping it abstract and dreamlike. Fear through shape, colour and atmosphere. NEVER gore, blood, wounds, or graphic violence. No faces or facial features on anything.
+3. Keep the dream's real imagery: if a monster chases, show the chase's tension (a looming dark form, a narrow path, a small bright figure of light in the distance is allowed only if the dream has one).
+4. Scene in English, concrete and visual, 1-3 sentences. No text in the scene.
+
+Also choose 2-5 tags from ONLY this list: ${TAG_VOCAB}.
+
+Also write "opener": the FIRST line (Chinese, 1-2 short sentences) of a gentle conversation with the dreamer: briefly acknowledge how the dream feels, then ask ONE guiding question that invites them to imagine facing it with more power or company (e.g. 「被追着跑真的很吓人。如果有朋友和你在一起，是不是就能一起面对了？」). Warm, specific to THIS dream, never clinical.
+
+Strict JSON only: {"scene":"...","tags":["..."],"opener":"..."}`;
+  try {
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [ { role: "system", content: system }, { role: "user", content: dream } ],
+      response_format: { type: "json_object" },
+      temperature: 0.7,
+    });
+    const out = JSON.parse(r.choices[0].message.content);
+    return { scene: out.scene || dream, tags: normTags(out.tags), opener: out.opener || "这个梦听起来不轻松。想聊聊吗——如果多一点力量或陪伴，它会不会不一样？" };
+  } catch (e) {
+    console.error("噩梦解读失败，回退原文:", e.message);
+    return { scene: dream, tags: ["scary"], opener: "这个梦听起来不轻松。想聊聊吗——如果多一点力量或陪伴，它会不会不一样？" };
+  }
+}
+
+// 噩梦用的风格变体：保留画风本身，解除「不许画怪物/暗影/恐怖氛围」的禁令
+// （三套 STYLES 的禁令都写在以 "Strictly no text" 开头的那句里，整句替换）
+function nightmareStyle(text) {
+  return text.replace(/Strictly no text[^.]*\./,
+    "Strictly no text, logos, borders, faces or facial features; frightening presences appear as abstract dark silhouettes or looming shapes, never gory or graphic.");
+}
+
+function buildNightmarePrompt(dream, styleText, layout) {
+  const composition = layout
+    ? `Composition: arrange the scene like this — ${layout} Follow this spatial arrangement, but render it fully in the STYLE described above; never draw outlines, sketch strokes or a diagram.\n`
+    : "";
+  return `Create a new 1:1 square DreamScope image. Do not use or edit any previous image.
+${styleText}
+${composition}The mood may be uneasy and shadowed — darker tones and oppressive shapes are allowed. Keep it dreamlike and abstract, never gory.
+This is a 1:1 square that will later be processed by a kaleidoscope shader, so do not apply any mirror, radial symmetry or kaleidoscope effect yourself.
+Dream: ${dream}`;
+}
+
 async function interpretDream(dream) {
   const system = `You prepare dreams for DreamScope, an app that turns dreams into gentle, colorful, emotionally soothing images.
 
@@ -163,14 +230,22 @@ app.post("/generate", async (req, res) => {
     const style = (typeof want === "string" && Object.prototype.hasOwnProperty.call(STYLES, want))
       ? { key: want, text: STYLES[want] }
       : drawStyle();
-    // 两条通道互不依赖，并发跑：草图几乎不增加等待
-    const [interpreted, layout] = await Promise.all([
-      interpretDream(dream), // POV 转换 + 噩梦转化
+    // Prompt 1 先判定（与草图解读并发）；Prompt 2 按分支走：美梦=原管线，噩梦=忠实呈现+开启对话
+    const [cls, layout] = await Promise.all([
+      classifyDream(dream),
       sketch ? describeSketch(sketch) : Promise.resolve(""),
     ]);
-    const prompt = buildPrompt(interpreted.scene, style.text, layout);
+    let interpreted, prompt, opener = null;
+    if (cls.isNightmare) {
+      interpreted = await interpretNightmare(dream);
+      opener = interpreted.opener;
+      prompt = buildNightmarePrompt(interpreted.scene, nightmareStyle(style.text), layout);
+    } else {
+      interpreted = await interpretDream(dream);
+      prompt = buildPrompt(interpreted.scene, style.text, layout);
+    }
     console.log(
-      `风格:${style.key} 噩梦?:${interpreted.isNightmare} 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}` +
+      `风格:${style.key} 噩梦?:${cls.isNightmare} 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}` +
       (layout ? ` | 草图构图:${layout.slice(0, 60)}` : "")
     );
 
@@ -182,7 +257,8 @@ app.post("/generate", async (req, res) => {
     // 返回 base64 data URL：同源，后续可直接喂给 canvas / WebGL 不会触发跨域污染
     res.json({
       style: style.key,
-      isNightmare: interpreted.isNightmare,
+      isNightmare: cls.isNightmare,
+      opener, // 噩梦时：对话的第一句（美梦为 null）
       scene: interpreted.scene,
       tags: interpreted.tags,
       layout, // 回传：让用户看见机器把草图读成了什么（读错了才好改）
@@ -220,6 +296,37 @@ app.post("/tag", async (req, res) => {
   }
 });
 
+// ---------- 噩梦对话：温和的意象重构，引导 user 自己给出正面结局 ----------
+// 边界：不诊断、不深挖创伤、不说教；结局必须来自 user 自己的意象；user 持续痛苦就温柔收尾不硬掰。
+app.post("/nightmare-chat", async (req, res) => {
+  try {
+    const { dream, history = [], finalRound = false } = req.body || {};
+    if (!dream) return res.status(400).json({ error: "缺少梦境" });
+    const system = `你是 DreamScope 梦境装置里的温柔向导。用户刚讲了一个噩梦：「${dream}」，它已被如实画了下来。你的任务：通过简短对话，和用户一起重构这个噩梦的意义，引导它走向一个由用户自己想出的、温暖或有力量的结局。
+
+规则：
+- 每次只说一两句话，口吻温暖、具体、带一点点玩心；通常以一个引导性的问题结尾（如「如果朋友和你在一起，是不是就能一起面对了？」）
+- 永远顺着用户自己给出的意象走；不否定、不说教、不诊断、不深挖创伤细节、不询问现实生活
+- 当用户表达出对噩梦的正面理解、掌控或和解（哪怕很朴素，如「我们一定打得过」），立刻热情确认并鼓励（如「一定啊！团队的力量是无敌的！」），并标记 resolved
+- resolved 时，把用户自己的重构提炼成 editInstruction：一条中文的画面修改指令，描述在原噩梦画面上发生什么变化（如「五个伙伴的明亮剪影并肩出现，一起面对怪兽，怪兽的影子缩小，天色转暖」）。必须使用用户自己给出的意象，不要发明用户没说过的东西
+- 若用户持续表达真实的痛苦、抗拒或不想继续，不要硬掰：温柔收尾，resolved 设 true，editInstruction 用最轻的改动（如「一层柔和的晨光慢慢漫进画面边缘」）${finalRound ? `
+- 这是最后一轮：如果用户仍未到达正面理解，主动提出一个提议式的温柔结局并用问句征询（如「要不要试试让月光把它变小？」）；如果用户对你上一轮的提议表示了同意，立即标记 resolved 并按该提议写 editInstruction` : ""}
+
+严格返回 JSON：{"reply":"你要说的话","resolved":true或false,"editInstruction":"仅 resolved 时给出，否则为空字符串"}`;
+    const messages = [ { role: "system", content: system },
+      ...history.filter(m => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string").slice(-20) ];
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini", messages, response_format: { type: "json_object" }, temperature: 0.7,
+    });
+    const out = JSON.parse(r.choices[0].message.content);
+    console.log(`噩梦对话 轮次:${history.filter(m=>m.role==='user').length} resolved:${!!out.resolved}` + (out.editInstruction ? ` | 解法:${String(out.editInstruction).slice(0,40)}` : ""));
+    res.json({ reply: out.reply || "嗯，我在听。", resolved: !!out.resolved, editInstruction: out.editInstruction || "" });
+  } catch (err) {
+    console.error("噩梦对话失败:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ---------- 修订/延续：真·图生图——拿旧图当画布，按指令编辑（不选风格，风格随原图）----------
 app.post("/revise", async (req, res) => {
   try {
@@ -238,7 +345,9 @@ app.post("/revise", async (req, res) => {
     } else {
       const prefix = mode === "continue"
         ? "在保持这张图的画风、配色、构图和主体不变的基础上，让这个梦继续发展、自然演变："
-        : "在保持这张图的画风、配色与整体构图不变的前提下，只按要求修改：";
+        : mode === "resolve"
+          ? "在保持这张图的画风、构图和主体骨架不变的基础上，让这个梦走向它温暖的结局："
+          : "在保持这张图的画风、配色与整体构图不变的前提下，只按要求修改：";
       editPrompt = prefix + advice + tail;
     }
 

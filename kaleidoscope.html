@@ -69,6 +69,12 @@
   .gal-imgs img{width:100%;height:100%;object-fit:cover;display:block}
   .gal-imgs .gal-kale{position:absolute;right:5px;bottom:5px;width:48%;height:48%;border-radius:50%;border:1px solid var(--line);background:transparent;object-fit:contain}
   .gal-dream{margin-top:7px;font-size:11px;line-height:1.45;color:var(--ink);max-height:48px;overflow:hidden}
+  /* 噩梦对话：状态栏下方的小对话框，AI一句/你一句 */
+  .nm-chat{display:none;flex-direction:column;gap:7px;width:min(92vw,720px);font-size:12px;line-height:1.65;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;max-height:230px;overflow-y:auto}
+  .nm-chat .ai{color:var(--accent)}
+  .nm-chat .me{color:var(--ink);opacity:.9}
+  .nm-chat .nm-exit{align-self:flex-end;font-size:11px;color:var(--mut);cursor:pointer;text-decoration:underline dotted}
+  .nm-chat .nm-exit:hover{color:var(--ink)}
   /* 梦境动画：和原图、万花筒并排的第三格，视频好了才现身，尺寸与画布一致 */
   .video-panel video{width:min(82vw,340px);aspect-ratio:1/1;object-fit:contain;border-radius:16px;background:#000;display:block}
   .video-panel .cap{max-width:min(82vw,340px);text-align:center}
@@ -114,6 +120,7 @@
   </div>
 
   <div class="genstatus" id="genStatus">写下梦境，点「生成并展开」——左边是 AI 原图，右边自动展开成万花筒</div>
+  <div class="nm-chat" id="nmChat"></div>
 
   <div class="stage-row">
     <div class="panel"><canvas id="gl2"></canvas><div class="cap">梦境底图 · 原图</div></div>
@@ -263,9 +270,41 @@ bReSketch.addEventListener('click',()=>{
   reviseImage('', 'revise');
 });
 
+// ----- 噩梦对话：AI引导，结局必须由 user 自己说出来；解法图 = 在噩梦原图上 revise -----
+const nmChat=document.getElementById('nmChat');
+let nmMode=false, nmHistory=[], nmRounds=0, nmDream='', nmImgEl=null, nmSnap=null;
+function nmAdd(role,text){ const d=document.createElement('div'); d.className=(role==='assistant')?'ai':'me'; d.textContent=(role==='assistant'?'🌙 ':'🗣 ')+text; nmChat.appendChild(d); nmChat.scrollTop=1e9; }
+function enterNightmare(opener,imgEl){
+  nmMode=true; nmHistory=[{role:'assistant',content:opener}]; nmRounds=0; nmDream=originalDream; nmImgEl=imgEl;
+  nmChat.innerHTML='<span class="nm-exit" id="nmExit">先不聊了，保留这张噩梦图</span>'; nmChat.style.display='flex';
+  document.getElementById('nmExit').onclick=()=>{ exitNightmare(); pendingApproveImg=nmImgEl; nmSnap=null; genStatus.textContent='好的。这张图就这样吧——点「💾 收藏」保留，或重新生成'; };
+  nmAdd('assistant',opener);
+  pendingApproveImg=null;   // 门控放在解法图上，噩梦图先只展示
+  bGen.textContent='💬 回应';
+  genStatus.textContent='这个梦有点吓人——已把它如实画下（左）。聊聊吧，我们一起把它带向一个好结局';
+}
+function exitNightmare(){ nmMode=false; bGen.textContent='✦ 生成并展开'; nmChat.style.display='none'; }
+async function nmSend(text){
+  nmAdd('user',text); nmHistory.push({role:'user',content:text}); nmRounds++;
+  bGen.disabled=true;
+  try{
+    const r=await fetch('/nightmare-chat',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({dream:nmDream, history:nmHistory, finalRound:nmRounds>=5})});
+    const d=await r.json(); if(!r.ok) throw new Error(d.error||'对话失败');
+    nmAdd('assistant',d.reply); nmHistory.push({role:'assistant',content:d.reply});
+    if(d.resolved && d.editInstruction){
+      exitNightmare();
+      genStatus.textContent='✨ 正在把梦引向你说的结局…（约 20 秒）';
+      await reviseImage(d.editInstruction,'resolve');   // 引用噩梦原图（lastBaseImageURL）做转化
+    }
+  }catch(e){ nmAdd('assistant','（走神了一下…再说一次好吗）'); console.error(e); }
+  finally{ bGen.disabled=false; }
+}
+
 async function generateDream(){
   const dream=dreamEl.value.trim();
-  if(!dream){ genStatus.textContent='先写点梦境吧～'; return; }
+  if(!dream){ genStatus.textContent = nmMode ? '说点什么吧——它在听' : '先写点梦境吧～'; return; }
+  if(nmMode){ dreamEl.value=''; nmSend(dream); return; }   // 噩梦模式：输入框=对话
   if(continuing && lastBaseImageURL){ reviseImage(dream, 'continue'); return; }   // 继续模式：生成=在旧图上编辑
   const sketch = sketchInked ? sketchEl.toDataURL('image/png') : '';   // 画了才送，没画就当没这回事
   bGen.disabled=true; genStatus.textContent = sketch ? '正在抽风格、读你的草图、生成底图…（约 20 秒）' : '正在抽风格、生成底图…（约 20 秒）';
@@ -282,12 +321,16 @@ async function generateDream(){
     currentStyle=data.style; currentScene=data.scene||''; currentTags=data.tags||[]; reviseCount=0;
     currentSeries=newSeriesId(); continuing=false;   // 全新生成 = 开一个新系列
     const img=new Image();
-    img.onload=()=>{
+    img.onload=async()=>{
       stageS.setImage(img);          // 只在左边显示原图
       stageK.setImage(BLANK_TEX);    // 右边万花筒先清空，等批准
-      pendingApproveImg=img;         // 待批准的底图
-      const tip = data.isNightmare ? '这个梦有点不安，已轻轻变温柔 ✨ ｜ ' : '';
-      genStatus.textContent = tip+'底图已生成 — 满意就点「💾 收藏」批准，右边才展开万花筒';
+      if(data.isNightmare && data.opener){
+        nmSnap=await downscale(data.image,512);   // 留底：批准解法图时和它一起入库成系列
+        enterNightmare(data.opener,img);          // 噩梦：如实展示 + 开启对话，门控移到解法图
+      }else{
+        pendingApproveImg=img;       // 待批准的底图
+        genStatus.textContent='底图已生成 — 满意就点「💾 收藏」批准，右边才展开万花筒';
+      }
     };
     img.onerror=()=>{ genStatus.textContent='底图加载失败'; };
     lastBaseImageURL=data.image;
@@ -320,6 +363,7 @@ async function reviseImage(advice, mode){
       stageS.setImage(img); stageK.setImage(BLANK_TEX); pendingApproveImg=img;
       currentScene=data.scene||currentScene; currentTags=data.tags||currentTags;
       if(mode==='continue'){ continuing=false; genStatus.textContent='✦ 梦的延续已生成 — 满意点「💾 收藏」存为同系列，或再说改进'; }
+      else if(mode==='resolve'){ genStatus.textContent='✨ 解法梦境已生成（左）— 点「💾 收藏」批准，噩梦与解法将存为同一系列'; }
       else { reviseCount++; genStatus.textContent='第 '+reviseCount+'/3 次修订完成 — 满意点「💾 收藏」批准，或再说一次继续改'; }
     };
     img.onerror=()=>{ genStatus.textContent='图加载失败'; };
@@ -354,6 +398,7 @@ bMic.addEventListener('click', ()=>{
   try{ rec.start(); }catch(e){ recording=false; bMic.textContent='🎤 说'; genStatus.textContent='麦克风启动失败：'+e.message; }
 });
 function finishListen(t){
+  if(nmMode && t){ pendingGenerate=false; nmSend(t); return; }   // 噩梦模式：语音=对话回应
   if(continuing && t){
     pendingGenerate=false; reviseImage(t,'continue');
   } else if(pendingApproveImg && t){
@@ -535,6 +580,11 @@ async function saveCurrent(){
   try{
     const img=await downscale(lastBaseImageURL, 512);
     if(!currentSeries) currentSeries=newSeriesId();
+    // 噩梦流程：先放入噩梦原貌（作为系列里更早的一帧），再放解法图——画廊里叠成「从噩梦到解法」
+    if(nmSnap && !nmMode){
+      gallery.unshift({ dream:((originalDream||'')+'（噩梦原貌）').trim(), img:nmSnap, t:Date.now()-1000, tags:(currentTags||[]).slice(), series:currentSeries, scene:'', style:currentStyle||null, nightmare:true });
+      nmSnap=null;
+    }
     // 存快照的原梦，不存输入框——语音覆盖式输入下，框里此刻可能是最后一句修订意见
     gallery.unshift({ dream:(originalDream||dreamEl.value||'').trim(), img, t:Date.now(), tags:(currentTags||[]).slice(), series:currentSeries, scene:currentScene||'', style:currentStyle||null,
       revisions:reviseHistory.slice(), sketch:sketchSnap||null, layout:currentLayout||null });
