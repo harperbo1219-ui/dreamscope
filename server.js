@@ -2,6 +2,7 @@ import express from "express";
 import { appendFileSync } from "fs";
 import { Readable } from "stream";
 import OpenAI from "openai";
+import { initDreamForm, extractDream, routeDream } from "./dream-form.js";
 import { WebSocketServer } from "ws";
 import { fetch as undiciFetch, setGlobalDispatcher, ProxyAgent } from "undici";
 
@@ -23,6 +24,8 @@ if (!apiKey) {
   process.exit(1);
 }
 const client = new OpenAI({ apiKey, baseURL: process.env.OPENAI_BASE_URL || undefined });
+initDreamForm(client);   // 结构化梦境提取用同一个文字客户端
+const USE_EXTRACT = (process.env.DREAM_EXTRACT || "off") === "on";   // flag：on=extractDream+routeDream，off=classifyDream
 // 出图单独一个客户端：可走自己的代理（官方 OpenAI 出图需 Veee），文字客户端则直连 aiberm
 const imageProxy = process.env.IMAGE_PROXY;
 const imageDispatcher = imageProxy ? new ProxyAgent(imageProxy) : undefined;
@@ -315,9 +318,15 @@ app.post("/generate", async (req, res) => {
     const style = (typeof want === "string" && Object.prototype.hasOwnProperty.call(STYLES, want))
       ? { key: want, text: STYLES[want] }
       : drawStyle();
-    // Prompt 1 先判定（与草图解读并发）；Prompt 2 按分支走：美梦=原管线，噩梦=忠实呈现+开启对话
+    // 步骤1 判定/提取（与草图解读并发，调用次数不变）；下游只读 cls.isNightmare，两条路都提供它。
+    const classifyStep = USE_EXTRACT
+      ? extractDream(dream).then(form => {
+          const route = routeDream(form, { galleryCount: digest.length });
+          return { isNightmare: route.useNightmareStyle, form, route };
+        })
+      : classifyDream(dream);
     const [cls, layout] = await Promise.all([
-      classifyDream(dream),
+      classifyStep,
       sketch ? describeSketch(sketch) : Promise.resolve(""),
     ]);
     let interpreted, prompt, opener = null;
