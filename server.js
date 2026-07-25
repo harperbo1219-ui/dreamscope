@@ -25,7 +25,38 @@ if (!apiKey) {
 }
 const client = new OpenAI({ apiKey, baseURL: process.env.OPENAI_BASE_URL || undefined });
 initDreamForm(client);   // 结构化梦境提取用同一个文字客户端
-const USE_EXTRACT = (process.env.DREAM_EXTRACT || "off") === "on";   // flag：on=extractDream+routeDream，off=classifyDream
+// DREAM_EXTRACT：off=只跑 classifyDream（默认）｜ shadow=两个都跑、classify 驱动管线、都记日志 ｜ on=extractDream 驱动
+const DREAM_EXTRACT = process.env.DREAM_EXTRACT || "off";
+
+// 影子模式：把两边结果记进 shadow-extract.jsonl（本地私有），供攒够数据后定阈值
+function logShadow(dream, isNM, form, route) {
+  try {
+    appendFileSync("shadow-extract.jsonl", JSON.stringify({
+      at: new Date().toISOString(), dream: String(dream).slice(0, 120),
+      classify_isNightmare: isNM,
+      valence: form.valence, intensity: form.intensity, mood: form.mood,
+      confidence: form.confidence, setting: form.setting, entities: form.entities.length,
+      useNightmareStyle: route.useNightmareStyle, openChatGuide: route.openChatGuide,
+      agree_style: isNM === route.useNightmareStyle,
+    }) + "\n");
+    console.log(`[shadow] classify=${isNM} style=${route.useNightmareStyle} chat=${route.openChatGuide} | v=${form.valence} i=${form.intensity} conf=${form.confidence} | ${String(dream).slice(0, 22)}`);
+  } catch (e) { console.error("shadow 写入失败:", e.message); }
+}
+
+// 步骤1：按模式产出 { isNightmare }（下游只读这个）；shadow 模式额外跑 extract 并记录，但仍由 classify 驱动
+async function step1Classify(dream, galleryCount) {
+  if (DREAM_EXTRACT === "on") {
+    const form = await extractDream(dream);
+    const route = routeDream(form, { galleryCount });
+    return { isNightmare: route.useNightmareStyle, form, route };
+  }
+  if (DREAM_EXTRACT === "shadow") {
+    const [isNM, form] = await Promise.all([classifyDream(dream), extractDream(dream)]);
+    logShadow(dream, isNM, form, routeDream(form, { galleryCount }));
+    return { isNightmare: isNM };   // classify 驱动管线，extract 只观察
+  }
+  return classifyDream(dream);
+}
 // 出图单独一个客户端：可走自己的代理（官方 OpenAI 出图需 Veee），文字客户端则直连 aiberm
 const imageProxy = process.env.IMAGE_PROXY;
 const imageDispatcher = imageProxy ? new ProxyAgent(imageProxy) : undefined;
@@ -318,15 +349,9 @@ app.post("/generate", async (req, res) => {
     const style = (typeof want === "string" && Object.prototype.hasOwnProperty.call(STYLES, want))
       ? { key: want, text: STYLES[want] }
       : drawStyle();
-    // 步骤1 判定/提取（与草图解读并发，调用次数不变）；下游只读 cls.isNightmare，两条路都提供它。
-    const classifyStep = USE_EXTRACT
-      ? extractDream(dream).then(form => {
-          const route = routeDream(form, { galleryCount: digest.length });
-          return { isNightmare: route.useNightmareStyle, form, route };
-        })
-      : classifyDream(dream);
+    // 步骤1 判定/提取（与草图解读并发）；下游只读 cls.isNightmare。模式见 step1Classify。
     const [cls, layout] = await Promise.all([
-      classifyStep,
+      step1Classify(dream, digest.length),
       sketch ? describeSketch(sketch) : Promise.resolve(""),
     ]);
     let interpreted, prompt, opener = null;
