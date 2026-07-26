@@ -186,10 +186,12 @@ Dream: ${dream}`;
 // ---------- Memory recall：画廊 → 回声。让画廊从「存储」变「会回忆」 ----------
 // 边界（写死进 prompt）：只提意象的重现，不做心理分析、不下结论、不问现实；呼应不够就返回空串。
 // 宁可沉默，不可硬凑——硬凑的「洞察」比没有更毁体验。server 无状态，摘要由前端随请求捎来。
-async function recallEcho(dream, tags, digest) {
+async function recallEcho(dream, form, digest) {
   if (!Array.isArray(digest) || digest.length < 2) return ""; // 旧梦太少，不值得回声
+  // 锚点改用 temperature 0 提取的 setting/entities（tags 出自 0.7~0.8 的创作调用，同一个梦两次不同，记忆不能建在这上面）
+  const names = a => (Array.isArray(a) ? a.map(e => (e && e.name) || e).filter(Boolean).join("、") : "");
   const past = digest.slice(0, 40)
-    .map(g => `- ${g.date || ""} 标签[${(g.tags || []).join(",")}] ${String(g.dream || "").slice(0, 50)}`)
+    .map(g => `- ${g.date || ""} 地点[${g.setting || ""}] 意象[${names(g.entities) || (g.tags || []).join("、")}] ${String(g.dream || "").slice(0, 50)}`)
     .join("\n");
   const system = `你在看一个人的梦境日记。规则：
 - 锚点是【刚出现的新梦】。只有当新梦里的某个意象（水、追逐、飞翔、某种动物、某个场所…）也在过去出现过，才算呼应。
@@ -203,7 +205,7 @@ async function recallEcho(dream, tags, digest) {
       model: "gpt-4o-mini",
       messages: [
         { role: "system", content: system },
-        { role: "user", content: `过去的梦：\n${past}\n\n刚出现的新梦：标签[${(tags || []).join(",")}] ${dream}` },
+        { role: "user", content: `过去的梦：\n${past}\n\n刚出现的新梦：地点[${(form && form.setting) || ""}] 意象[${names(form && form.entities)}] ${dream}` },
       ],
       response_format: { type: "json_object" },
       temperature: 0.5,
@@ -249,6 +251,15 @@ Also choose 2-5 tags that best fit the dream, using ONLY words from this fixed l
   }
 }
 
+// 暗度分档：数字只出现在这里。两个 prompt 各自根据档位选自己的措辞——
+// 否则下次调暗度会改一处忘一处，然后同时对 Seedream 说「允许压迫暗影」和「保持明亮通透」，
+// 它不会报错，只会静静给你一个每次都不一样的中间态。
+function darknessLevel(darkness) {
+  if (darkness <= 0) return "warm";
+  if (darkness <= 0.5) return "mild";
+  return "dark";
+}
+
 // ---------- 合并版：吃 DreamForm，一次调用产出场景+标签+开场白 ----------
 // 取代 interpretDream / interpretNightmare 两个"各读一遍原文"的函数：这里不再重新判断梦，
 // 直接用已提取的 setting/entities/mood，并用 darkness(0..1) 这个连续 dial 决定"多暗"——
@@ -259,9 +270,10 @@ async function buildScene(form, route, dreamText) {
   const entityList = (form.entities && form.entities.length)
     ? form.entities.map(e => `${e.name} (${e.kind}${e.look ? ", " + e.look : ""}${e.count > 1 ? ", x" + e.count : ""})`).join("; ")
     : "none named";
-  const darkGuide = darkness <= 0
+  const level = darknessLevel(darkness);
+  const darkGuide = level === "warm"
     ? "This dream is warm or neutral — keep the scene luminous and gentle."
-    : darkness <= 0.5
+    : level === "mild"
       ? "This dream carries MILD unease — render it a touch muted and cool, with soft shadows; uneasy but not frightening, never dark or gory."
       : "This dream is FRIGHTENING — depict the fear faithfully as dark silhouettes, looming shapes and oppressive shadow; abstract and dreamlike, never gory, no blood.";
   const system = `You compose ONE vivid visual scene for DreamScope to paint, from a structured reading of a dream that has ALREADY been analyzed — do not re-judge its mood.
@@ -304,9 +316,10 @@ function buildScenePrompt(scene, styleText, darkness, layout) {
   const composition = layout
     ? `Composition: arrange the scene like this — ${layout} Follow this spatial arrangement, but render it fully in the STYLE above; never draw outlines, sketch strokes or a diagram.\n`
     : "";
-  const moodLine = darkness <= 0
+  const level = darknessLevel(darkness);
+  const moodLine = level === "warm"
     ? "Keep the palette soft and luminous; avoid large masses of dark, black or blood red (small accents only)."
-    : darkness <= 0.5
+    : level === "mild"
       ? "The mood is a touch uneasy — slightly muted and cooler, gentle shadows are welcome, but keep it dreamlike; never gory."
       : "The mood is uneasy and shadowed — darker, cooler tones and oppressive shapes are allowed. Keep it dreamlike and abstract, never gory.";
   return `Create a new 1:1 square DreamScope image. Do not use or edit any previous image.
@@ -351,13 +364,25 @@ Never interpret meaning, never name emotions, never guess what the dream is abou
 // ---------- Reflection 自评：出图后回头看一眼，明显失败才打回 ----------
 // 判定从宽是设计而非偷懒：审美归人（门控），机器只兜底事故（核心意象完全缺失/出现人脸文字）。
 // 误杀一次 = 多等20秒 + 多花一张图的钱，所以宁可放过不可错杀。REFLECT=off 可整体关闭（A/B 用）。
-async function critiqueImage(image, scene, isNightmare) {
+async function critiqueImage(image, scene, isNightmare, entities) {
+  // 有实体清单时，让它对着指名道姓的东西检查（而非笼统的"核心意象"）。判定标准照旧宽松：
+  // 只在两类明显事故上打回。误杀一次 = 多等20秒 + 多花一张图，所以宁可放过不可错杀。
+  const named = (entities && entities.length)
+    ? entities.map(e => `${e.name} (${e.kind}${e.look ? ", " + e.look : ""})`).join("; ")
+    : "";
+  const namedBlock = named
+    ? `\nThe dream named these: ${named}\nFAIL rule 1 only if NONE of the named things appear in any form (abstract or stylized representation counts as appearing).`
+    : "";
+  const missingSpec = named
+    ? `, "missing": ["names of any listed things you cannot find, empty array if all appear"]`
+    : `, "missing": []`;
   const system = `You are a lenient quality check for DreamScope. Compare the image with the intended scene. FAIL only on clear accidents:
-1. The scene's core imagery is COMPLETELY missing (not merely stylized or abstract — abstract interpretation is expected and fine${isNightmare ? "; dark, oppressive, uneasy moods are intended here, never fail for darkness" : ""}).
+1. The scene's core imagery is COMPLETELY missing (not merely stylized or abstract — abstract interpretation is expected and fine${isNightmare ? "; dark, oppressive, uneasy moods are intended here, never fail for darkness" : ""}).${namedBlock}
 2. A human face with visible facial features, or legible text/letters, appears.
 Everything else passes. When failing, give "fix": one short Chinese img2img instruction to correct ONLY the problem.
+Also always report "missing" — it is recorded for analysis only and must NOT change your pass/fail decision.
 Intended scene: ${scene}
-Strict JSON: {"pass": true/false, "problem": "short Chinese, empty if pass", "fix": "short Chinese, empty if pass"}`;
+Strict JSON: {"pass": true/false, "problem": "short Chinese, empty if pass", "fix": "short Chinese, empty if pass"${missingSpec}}`;
   try {
     const r = await client.chat.completions.create({
       model: "gpt-4o-mini",
@@ -372,10 +397,12 @@ Strict JSON: {"pass": true/false, "problem": "short Chinese, empty if pass", "fi
       temperature: 0.1,
     });
     const out = JSON.parse(r.choices[0].message.content);
-    return { pass: !!out.pass, problem: out.problem || "", fix: out.fix || "" };
+    // missing 只作记录，不参与 pass/fail —— 先攒数据看它准不准
+    const missing = Array.isArray(out.missing) ? out.missing.filter(x => typeof x === "string").slice(0, 4) : [];
+    return { pass: !!out.pass, problem: out.problem || "", fix: out.fix || "", missing };
   } catch (e) {
     console.error("自评失败，视为通过:", e.message);
-    return { pass: true, problem: "", fix: "" };
+    return { pass: true, problem: "", fix: "", missing: [] };
   }
 }
 
@@ -440,7 +467,7 @@ app.post("/generate", async (req, res) => {
       prompt = buildPrompt(interpreted.scene, style.text, layout);
     }
     // 回声：与出图并发，找画廊里的意象呼应（找不到就是空串）
-    const echo = await recallEcho(dream, interpreted.tags, digest);
+    const echo = await recallEcho(dream, cls.form || { setting: "", entities: [] }, digest);
     console.log(
       `风格:${style.key} 噩梦?:${cls.isNightmare}` + (cls.route ? ` darkness:${cls.route.darkness}` : "") +
       ` 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}` +
@@ -457,13 +484,13 @@ app.post("/generate", async (req, res) => {
     // Reflection：回头看一眼。打回则重画一次（硬上限1，防循环）；重画失败就用原图，绝不空手而归
     let reflection = null;
     if ((process.env.REFLECT || "on") !== "off") {
-      reflection = await critiqueImage(`data:image/png;base64,${b64}`, interpreted.scene, cls.isNightmare);
+      reflection = await critiqueImage(`data:image/png;base64,${b64}`, interpreted.scene, cls.isNightmare, cls.form ? cls.form.entities : null);
       if (!reflection.pass && reflection.fix) {
-        console.log(`自检打回: ${reflection.problem} → 重画一次`);
+        console.log(`自检打回: ${reflection.problem} → 重画一次` + (reflection.missing.length ? ` | 缺失:${reflection.missing.join("、")}` : ""));
         try { b64 = await redoOnce(`data:image/png;base64,${b64}`, reflection.fix, seed); reflection.redone = true; }
         catch (e) { console.error("重画失败，保留原图:", e.message); reflection.redone = false; }
       } else {
-        console.log("自检: 通过");
+        console.log("自检: 通过" + (reflection.missing.length ? ` | 缺失(仅记录):${reflection.missing.join("、")}` : ""));
       }
     }
 
@@ -483,6 +510,7 @@ app.post("/generate", async (req, res) => {
       useNightmareStyle: cls.route ? cls.route.useNightmareStyle : null,
       language: cls.form ? cls.form.language : null,   // 对话回复该用哪种语言
       entities: cls.form ? cls.form.entities : null,   // 供向导直呼其名
+      setting: cls.form ? cls.form.setting : null,     // 回声的稳定锚点，随图入库
       reflection, // 自检结果也亮给用户：机器的反思本身是内容
       echo, // 与画廊旧梦的意象呼应（可能为空）
       image: `data:image/png;base64,${b64}`,
@@ -553,10 +581,18 @@ app.post("/metrics", (req, res) => {
 // 边界：不诊断、不深挖创伤、不说教；结局必须来自 user 自己的意象；user 持续痛苦就温柔收尾不硬掰。
 app.post("/nightmare-chat", async (req, res) => {
   try {
-    const { dream, history = [], finalRound = false, echo = "" } = req.body || {};
+    const { dream, history = [], finalRound = false, echo = "", language = "zh", entities = [] } = req.body || {};
     if (!dream) return res.status(400).json({ error: "缺少梦境" });
     const echoLine = echo ? `\n\n你还留意到梦境日记里的一个呼应：「${echo}」。如果自然，可以在某一轮里轻轻提起它（如「上次梦里那盏灯，这次也可以带上吗？」），但绝不强行、不分析、不说教。` : "";
-    const system = `你是 DreamScope 梦境装置里的温柔向导。用户刚讲了一个噩梦：「${dream}」，它已被如实画了下来。你的任务：通过简短对话，和用户一起重构这个噩梦的意义，引导它走向一个由用户自己想出的、温暖或有力量的结局。${echoLine}
+    // 回复语言跟着说话人走（英文梦拿到英文开场白，就不该被中文回复）
+    const replyLang = language === "en"
+      ? `\n\n【语言】用户用英文讲这个梦，你的 reply 必须全部用英文（自然、温暖的口语英文）。editInstruction 仍然写中文（它是给出图接口的，不是给人看的）。`
+      : "";
+    const entityNames = Array.isArray(entities) ? entities.map(e => (e && e.name) || "").filter(Boolean) : [];
+    const entityLine = entityNames.length
+      ? `\n\n【梦里的东西】${entityNames.join("、")}。直接叫它们的名字（如「那个${entityNames[0]}」），不要笼统地说「那个可怕的东西」。`
+      : "";
+    const system = `你是 DreamScope 梦境装置里的温柔向导。用户刚讲了一个噩梦：「${dream}」，它已被如实画了下来。你的任务：通过简短对话，和用户一起重构这个噩梦的意义，引导它走向一个由用户自己想出的、温暖或有力量的结局。${echoLine}${entityLine}${replyLang}
 
 规则：
 - 每次只说一两句话，口吻温暖、具体、带一点点玩心；通常以一个引导性的问题结尾（如「如果朋友和你在一起，是不是就能一起面对了？」）
@@ -637,20 +673,19 @@ const IS_ZHIPU_VIDEO = VIDEO_API_BASE.includes("bigmodel");
 const VIDEO_MODEL = process.env.VIDEO_MODEL || (IS_ZHIPU_VIDEO ? "cogvideox-flash" : "doubao-seedance-2-0-mini-260615");
 // 动效前先看图：盲写的「植物摇曳」会让模型自由发挥（画面里未必有植物）。
 // 让视觉模型列出画面里真实存在的元素，动效提示词逐一点名 —— 动的只能是图里有的东西。
-async function describeImageForMotion(image) {
-  // 分层：主体（画面里的主要形象/角色，动画时该有真正的动作）vs 背景（只做呼吸般的缓慢起伏）
-  const system = `你在看一张梦境插画。把画面里实际存在的元素分成两类，每个都带位置和颜色，只列真实可见的、不要推测含义：
-- subjects：1-3 个【主体/主要形象】，画面的视觉焦点或角色（如中央那只白猫、并肩的两个身影、一条大鱼）。
-- background：2-4 个【背景/环境元素】，衬托性的（如天上的星星、四周的植物、飘浮的碎片、光晕、雾气）。
-若画面很抽象、没有明显主体，subjects 可为空。
-严格返回 JSON：{"subjects":["..."],"background":["..."]}`;
+// 只问 background：主体由 DreamForm.entities 直接给（动起来的主体因此和梦里说的一致），
+// 但雾气/微光/漂浮碎片是 Seedream 自己发挥出来的、梦里没有，提取不出来，只能看图。
+async function describeBackgroundForMotion(image) {
+  const system = `你在看一张梦境插画。只列出 2-4 个【背景/环境元素】，衬托性的那些（如天上的星星、四周的植物、飘浮的碎片、光晕、雾气），每个带位置和颜色。
+只列画面里真实可见的，不要推测含义，不要列画面的主体/主要角色。
+严格返回 JSON：{"background":["..."]}`;
   try {
     const r = await client.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
         { role: "system", content: system },
         { role: "user", content: [
-          { type: "text", text: "把这张图的主体和背景分开列出。" },
+          { type: "text", text: "列出这张图的背景元素。" },
           { type: "image_url", image_url: { url: image } },
         ]},
       ],
@@ -658,11 +693,10 @@ async function describeImageForMotion(image) {
       temperature: 0.2,
     });
     const out = JSON.parse(r.choices[0].message.content);
-    const clean = a => (Array.isArray(a) ? a.filter(e => typeof e === "string") : []);
-    return { subjects: clean(out.subjects).slice(0, 3), background: clean(out.background).slice(0, 4) };
+    return Array.isArray(out.background) ? out.background.filter(e => typeof e === "string").slice(0, 4) : [];
   } catch (e) {
-    console.error("看图分层失败，退回通用动效:", e.message);
-    return { subjects: [], background: [] };
+    console.error("看图取背景失败，退回通用动效:", e.message);
+    return [];
   }
 }
 
@@ -683,11 +717,14 @@ function buildMotionText(layered, motion) {
 
 app.post("/animate", async (req, res) => {
   try {
-    const { image, motion } = req.body || {};
+    const { image, motion, entities } = req.body || {};
     if (!image) return res.status(400).json({ error: "缺少图片" });
-    const layered = await describeImageForMotion(image);   // 先看图并分层：主体 vs 背景
+    // 主体来自梦本身（entities），背景仍必须看图——动起来的主体因此与梦里说的一致
+    const subjects = Array.isArray(entities) ? entities.map(e => (e && e.name) || "").filter(Boolean).slice(0, 3) : [];
+    const background = await describeBackgroundForMotion(image);
+    const layered = { subjects, background };
     const text = buildMotionText(layered, motion);
-    const elements = [...(layered.subjects || []), ...(layered.background || [])];   // 合并给前端亮出来
+    const elements = [...subjects, ...background];   // 合并给前端亮出来
     let url, body;
     if (IS_ZHIPU_VIDEO) {
       url = VIDEO_API_BASE + "/videos/generations";
