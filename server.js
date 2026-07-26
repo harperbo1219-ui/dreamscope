@@ -249,6 +249,73 @@ Also choose 2-5 tags that best fit the dream, using ONLY words from this fixed l
   }
 }
 
+// ---------- 合并版：吃 DreamForm，一次调用产出场景+标签+开场白 ----------
+// 取代 interpretDream / interpretNightmare 两个"各读一遍原文"的函数：这里不再重新判断梦，
+// 直接用已提取的 setting/entities/mood，并用 darkness(0..1) 这个连续 dial 决定"多暗"——
+// 于是二元(噩梦/非噩梦)变成了平滑刻度：焦虑梦(darkness≈0.5)得到"微暗"，恐惧梦(≈0.9)才"忠实压暗"。
+async function buildScene(form, route, dreamText) {
+  const darkness = route.darkness;
+  const lang = form.language === "en" ? "English" : "Chinese";
+  const entityList = (form.entities && form.entities.length)
+    ? form.entities.map(e => `${e.name} (${e.kind}${e.look ? ", " + e.look : ""}${e.count > 1 ? ", x" + e.count : ""})`).join("; ")
+    : "none named";
+  const darkGuide = darkness <= 0
+    ? "This dream is warm or neutral — keep the scene luminous and gentle."
+    : darkness <= 0.5
+      ? "This dream carries MILD unease — render it a touch muted and cool, with soft shadows; uneasy but not frightening, never dark or gory."
+      : "This dream is FRIGHTENING — depict the fear faithfully as dark silhouettes, looming shapes and oppressive shadow; abstract and dreamlike, never gory, no blood.";
+  const system = `You compose ONE vivid visual scene for DreamScope to paint, from a structured reading of a dream that has ALREADY been analyzed — do not re-judge its mood.
+
+Reading:
+- setting: ${form.setting}
+- entities: ${entityList}
+- mood: ${form.mood}; emotional darkness: ${darkness.toFixed(2)} on 0 (warm) … 1 (terrifying)
+- original words (for nuance only, do not re-judge): ${String(dreamText || "").slice(0, 200)}
+
+Rules:
+1. Build the scene around the given setting and entities — use them; do not invent major new objects or drop the named ones.
+2. ${darkGuide}
+3. First-person view — only what the dreamer sees, never their own body or face; any person/creature is a soft, faceless presence. No text or letters in the scene.
+4. Scene in English, concrete and paintable, 1-3 sentences.
+
+Also choose 2-5 tags using ONLY words from this fixed list: ${TAG_VOCAB}.
+${darkness > 0
+  ? `Also write "opener": ONE short line in ${lang} that gently acknowledges how the dream feels and asks ONE question inviting the dreamer to imagine it with more warmth, power or company. Warm and specific, never clinical.`
+  : `Set "opener" to an empty string "".`}
+
+Strict JSON only: {"scene":"...","tags":["..."],"opener":"..."}`;
+  try {
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "system", content: system }, { role: "user", content: "Compose the scene." }],
+      response_format: { type: "json_object" },
+      temperature: 0.7,
+    });
+    const out = JSON.parse(r.choices[0].message.content);
+    return { scene: out.scene || String(dreamText || ""), tags: normTags(out.tags), opener: (out.opener || "").trim() };
+  } catch (e) {
+    console.error("buildScene 失败，回退原文:", e.message);
+    return { scene: String(dreamText || ""), tags: [], opener: "" };
+  }
+}
+
+// 统一出图 prompt：darkness 连续控制氛围，取代美梦/噩梦两套模板
+function buildScenePrompt(scene, styleText, darkness, layout) {
+  const composition = layout
+    ? `Composition: arrange the scene like this — ${layout} Follow this spatial arrangement, but render it fully in the STYLE above; never draw outlines, sketch strokes or a diagram.\n`
+    : "";
+  const moodLine = darkness <= 0
+    ? "Keep the palette soft and luminous; avoid large masses of dark, black or blood red (small accents only)."
+    : darkness <= 0.5
+      ? "The mood is a touch uneasy — slightly muted and cooler, gentle shadows are welcome, but keep it dreamlike; never gory."
+      : "The mood is uneasy and shadowed — darker, cooler tones and oppressive shapes are allowed. Keep it dreamlike and abstract, never gory.";
+  return `Create a new 1:1 square DreamScope image. Do not use or edit any previous image.
+${styleText}
+${composition}${moodLine}
+This is a 1:1 square that will later be processed by a kaleidoscope shader, so do not apply any mirror, radial symmetry or kaleidoscope effect yourself.
+Scene: ${scene}`;
+}
+
 // ---------- 读简笔画：只取构图，不解读含义 ----------
 // 语言天生说不清空间（谁在哪、多大、谁压着谁），几笔草图能。让视觉模型只把这一维读出来；
 // 含义仍由用户说的梦负责 —— 两条通道分工，互不抢戏。读不懂就返回空串，等于草图不存在。
@@ -355,7 +422,15 @@ app.post("/generate", async (req, res) => {
       sketch ? describeSketch(sketch) : Promise.resolve(""),
     ]);
     let interpreted, prompt, opener = null;
-    if (cls.isNightmare) {
+    if (cls.form) {
+      // 新路径（DREAM_EXTRACT=on）：合并版 buildScene 吃 DreamForm，darkness 连续控暗
+      const built = await buildScene(cls.form, cls.route, dream);
+      interpreted = { scene: built.scene, tags: built.tags, isNightmare: cls.isNightmare };
+      opener = built.opener || null;
+      const styleText = cls.route.useNightmareStyle ? nightmareStyle(style.text) : style.text;
+      prompt = buildScenePrompt(built.scene, styleText, cls.route.darkness, layout);
+    } else if (cls.isNightmare) {
+      // 老路径（flag off / shadow）：保留原 interpretNightmare
       interpreted = await interpretNightmare(dream);
       opener = interpreted.opener;
       prompt = buildNightmarePrompt(interpreted.scene, nightmareStyle(style.text), layout);
@@ -366,7 +441,8 @@ app.post("/generate", async (req, res) => {
     // 回声：与出图并发，找画廊里的意象呼应（找不到就是空串）
     const echo = await recallEcho(dream, interpreted.tags, digest);
     console.log(
-      `风格:${style.key} 噩梦?:${cls.isNightmare} 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}` +
+      `风格:${style.key} 噩梦?:${cls.isNightmare}` + (cls.route ? ` darkness:${cls.route.darkness}` : "") +
+      ` 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}` +
       (layout ? ` | 草图构图:${layout.slice(0, 60)}` : "") + (echo ? ` | 回声:${echo.slice(0, 40)}` : "")
     );
 
