@@ -217,6 +217,7 @@ let currentSeries=null, continuing=false;   // 当前梦的系列id + 是否处�
 // 生成那一刻的快照。语音是覆盖式输入，收藏时输入框里可能已是修订意见——不快照，原梦就丢了
 let originalDream='', reviseHistory=[], currentLayout='', sketchSnap='';
 let currentEcho='';   // 本次与画廊旧梦的意象呼应（可能为空）
+let currentSeed=null; // 出图 seed：随修订沿用、随图入库，用于复现
 // 画廊摘要：只取文字/标签/日期喂给「回声」，绝不带缩略图（省流量、也无需图）
 function memoryDigest(){ try{ return gallery.slice(0,40).map(g=>({dream:(g.dream||'').slice(0,60), tags:(g.tags||[]).slice(), date:fmtDate(g.t)})); }catch(_){ return []; } }
 const newSeriesId=()=> 's'+Date.now()+Math.floor(Math.random()*1000);
@@ -395,11 +396,14 @@ async function generateDream(){
     sketchRead.textContent = data.layout ? '机器把你的草图读成：'+data.layout : (sketch ? '（草图没读出明确构图，这次按文字生成）' : '');
     sketchDirty=false;   // 已消费；接下来纯说话的修订不该再被这张草图影响
     // 快照本次生成的输入：原梦、构图、草图缩略图；修订史清零
-    originalDream=dream; reviseHistory=[]; currentLayout=data.layout||''; currentEcho=data.echo||'';
+    originalDream=dream; reviseHistory=[]; currentLayout=data.layout||''; currentEcho=data.echo||''; currentSeed=(data.seed??null);
     sketchSnap = sketch ? await downscale(sketch,128) : '';
-    // 新旅程开始（只记数字与枚举）
+    // 新旅程开始（只记数字与枚举；梦境原文永不记）——带上产生它的参数，才能追因
     journey={ t0:Date.now(), style:data.style, nightmare:!!data.isNightmare, sketch:!!sketch,
       rounds:0, revises:0, via:null, anim:false, morph:false,
+      seed:(data.seed??null),
+      valence:(data.valence??null), intensity:(data.intensity??null),
+      darkness:(data.darkness??null), useNightmareStyle:(data.useNightmareStyle??null),
       reflect: data.reflection ? (data.reflection.redone?'redo':(data.reflection.pass?'pass':'kept')) : null };
     currentStyle=data.style; currentScene=data.scene||''; currentTags=data.tags||[]; reviseCount=0;
     currentSeries=newSeriesId(); continuing=false;   // 全新生成 = 开一个新系列
@@ -436,7 +440,7 @@ async function reviseImage(advice, mode){
     : (sketch ? '正在按你画的新构图重排…（约 20 秒）' : '正在按你的意见修订…（约 20 秒）');
   try{
     const r=await fetch('/revise',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode, sketch})});
+      body:JSON.stringify({style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode, sketch, seed:currentSeed})});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'处理失败');
     if(sketch){ sketchDirty=false; sketchRead.textContent = data.layout ? '机器把你的草图读成：'+data.layout : '（草图没读出明确构图，这次只按你说的改）'; }
@@ -444,6 +448,7 @@ async function reviseImage(advice, mode){
     if(mode==='continue'){ originalDream=advice; reviseHistory=[]; }
     else reviseHistory.push({ advice: advice||'', layout: data.layout||'' });
     if(data.layout) currentLayout=data.layout;
+    if(data.seed!=null) currentSeed=data.seed;
     if(sketch) sketchSnap=await downscale(sketch,128);
     const img=new Image();
     img.onload=()=>{
@@ -681,7 +686,7 @@ async function saveCurrent(){
     // 存快照的原梦，不存输入框——语音覆盖式输入下，框里此刻可能是最后一句修订意见
     // morphFrom：解法卡片带上噩梦帧 -> 点开可重放「噩梦→解法」蜕变（存两帧=记录整段变化，省 localStorage）
     gallery.unshift({ dream:(originalDream||dreamEl.value||'').trim(), img, t:Date.now(), tags:(currentTags||[]).slice(), series:currentSeries, scene:currentScene||'', style:currentStyle||null,
-      revisions:reviseHistory.slice(), sketch:sketchSnap||null, layout:currentLayout||null, echo:currentEcho||null, morphFrom:nmThumb });
+      revisions:reviseHistory.slice(), sketch:sketchSnap||null, layout:currentLayout||null, echo:currentEcho||null, morphFrom:nmThumb, seed:currentSeed });
     if(gallery.length>30) gallery=gallery.slice(0,30);
     persistGallery(); renderGallery();
     if(approving){ hideOffer(); closeJourney('approved'); }

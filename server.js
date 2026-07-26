@@ -380,11 +380,12 @@ Strict JSON: {"pass": true/false, "problem": "short Chinese, empty if pass", "fi
 }
 
 // 自评打回时的一次性重画：img2img 只修问题，不动其余
-async function redoOnce(imageDataURL, fix) {
+async function redoOnce(imageDataURL, fix, seed) {
   const body = {
     model: MODEL,
     prompt: "在保持这张图的画风、配色与整体构图不变的前提下，只修正以下问题：" + fix + "。保持抽象梦境风格，画面里不要任何文字、不要人脸。",
     image: imageDataURL, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1,
+    ...(seed != null ? { seed } : {}),   // 同一 seed：重画是修正，不是换一张
   };
   const r = await imageFetch(IMAGE_API_BASE + "/images/generations", {
     method: "POST",
@@ -446,7 +447,9 @@ app.post("/generate", async (req, res) => {
       (layout ? ` | 草图构图:${layout.slice(0, 60)}` : "") + (echo ? ` | 回声:${echo.slice(0, 40)}` : "")
     );
 
-    const params = { model: MODEL, prompt, size: process.env.IMAGE_SIZE || "1024x1024", n: 1 };
+    // seed：记录下来随图返回并入库——没有 seed 就无法复现，也做不了后续的实体一致性
+    const seed = Math.floor(Math.random() * 2147483647);
+    const params = { model: MODEL, prompt, size: process.env.IMAGE_SIZE || "1024x1024", n: 1, seed };
     if (!MODEL.startsWith("gpt-image")) params.response_format = "b64_json"; // StepFun 等需显式要 b64
     const result = await imageClient.images.generate(params);
     let b64 = result.data[0].b64_json;
@@ -457,7 +460,7 @@ app.post("/generate", async (req, res) => {
       reflection = await critiqueImage(`data:image/png;base64,${b64}`, interpreted.scene, cls.isNightmare);
       if (!reflection.pass && reflection.fix) {
         console.log(`自检打回: ${reflection.problem} → 重画一次`);
-        try { b64 = await redoOnce(`data:image/png;base64,${b64}`, reflection.fix); reflection.redone = true; }
+        try { b64 = await redoOnce(`data:image/png;base64,${b64}`, reflection.fix, seed); reflection.redone = true; }
         catch (e) { console.error("重画失败，保留原图:", e.message); reflection.redone = false; }
       } else {
         console.log("自检: 通过");
@@ -472,6 +475,14 @@ app.post("/generate", async (req, res) => {
       scene: interpreted.scene,
       tags: interpreted.tags,
       layout, // 回传：让用户看见机器把草图读成了什么（读错了才好改）
+      seed,   // 复现用：随图入库、也进 metrics
+      // 产生这张图的参数：前端存进 journey，让 metrics 能追因（不含梦境原文）
+      valence: cls.form ? cls.form.valence : null,
+      intensity: cls.form ? cls.form.intensity : null,
+      darkness: cls.route ? cls.route.darkness : null,
+      useNightmareStyle: cls.route ? cls.route.useNightmareStyle : null,
+      language: cls.form ? cls.form.language : null,   // 对话回复该用哪种语言
+      entities: cls.form ? cls.form.entities : null,   // 供向导直呼其名
       reflection, // 自检结果也亮给用户：机器的反思本身是内容
       echo, // 与画廊旧梦的意象呼应（可能为空）
       image: `data:image/png;base64,${b64}`,
@@ -521,6 +532,12 @@ app.post("/metrics", (req, res) => {
       anim: !!b.anim, morph: !!b.morph,
       reflect: b.reflect ? String(b.reflect).slice(0, 12) : null,
       continued: !!b.continued,
+      // 追因用的生成参数（依旧不含梦境原文）
+      seed: Number.isFinite(b.seed) ? b.seed : null,
+      valence: Number.isFinite(b.valence) ? b.valence : null,
+      intensity: Number.isFinite(b.intensity) ? b.intensity : null,
+      darkness: Number.isFinite(b.darkness) ? b.darkness : null,
+      useNightmareStyle: typeof b.useNightmareStyle === "boolean" ? b.useNightmareStyle : null,
       outcome: String(b.outcome || "").slice(0, 12),
       seconds: Number(b.seconds) || 0,
     };
@@ -570,6 +587,8 @@ app.post("/revise", async (req, res) => {
     const { image, advice, mode, sketch } = req.body || {};
     // 光重画草图、一句话不说，也是一次合法的修订
     if (!image || !(advice || sketch)) return res.status(400).json({ error: "缺少图片，或既没意见也没草图" });
+    // 沿用前端带来的 seed（同一血脉的修改）；没有就新生成一个，同样记录下来
+    const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 2147483647);
 
     // 分工：语言改内容，绘图改构图 —— 画风两边都不许动
     const layout = sketch ? await describeSketch(sketch) : "";
@@ -588,7 +607,7 @@ app.post("/revise", async (req, res) => {
       editPrompt = prefix + advice + tail;
     }
 
-    const body = { model: MODEL, prompt: editPrompt, image, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1 };
+    const body = { model: MODEL, prompt: editPrompt, image, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1, seed };
     const r = await imageFetch(IMAGE_API_BASE + "/images/generations", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + IMAGE_KEY },
@@ -600,7 +619,7 @@ app.post("/revise", async (req, res) => {
     if (!b64) throw new Error("未返回图片（此出图模型可能不支持图生图）");
     console.log(`编辑(${mode || "revise"}): ${String(advice || "(只改构图)").slice(0, 30)}` +
       (layout ? ` | 新构图:${layout.slice(0, 40)}` : ""));
-    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout });
+    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout, seed });
   } catch (err) {
     console.error("修订/延续失败:", err.message);
     res.status(500).json({ error: err.message });
