@@ -26,25 +26,26 @@ console.log("\n=== A. routeDream 纯函数 ===");
 const mk = o => ({ valence: 0, intensity: 0.3, mood: "calm", setting: "unclear", entities: [], language: "zh", confidence: 0.9, ...o });
 {
   const r = routeDream(mk({ valence: -0.8, intensity: 0.8, confidence: 0.9 }), {});
-  ok(r.useNightmareStyle === true && r.openChatGuide === true && r.darkness === 0.8, "强噩梦+高把握 → 噩梦风格 + 开对话 + darkness=intensity");
+  ok(r.useNightmareStyle === true && r.offerChatGuide === true && r.darkness === 0.8, "噩梦 → 噩梦风格 + 提供对话入口 + darkness=intensity");
 }
 {
   const r = routeDream(mk({ valence: 0.7, intensity: 0.6, confidence: 0.9 }), {});
-  ok(r.useNightmareStyle === false && r.openChatGuide === false && r.darkness === 0 && r.warmth === 0.7, "美梦 → 无噩梦风格、不开对话、darkness=0、warmth=valence");
+  ok(r.useNightmareStyle === false && r.offerChatGuide === false && r.darkness === 0 && r.warmth === 0.7, "美梦 → 无噩梦风格、不提供入口、darkness=0、warmth=valence");
 }
-{ // 不变量：confidence<=0.5 时 openChatGuide 永不为真（fresh session）
-  let bad = false;
-  for (const c of [0, 0.2, 0.5]) for (const v of [-0.9, -0.5]) for (const i of [0.6, 0.9]) {
-    if (routeDream(mk({ valence: v, intensity: i, confidence: c }), {}).openChatGuide) bad = true;
+{ // offer 模式的不变量：offerChatGuide 只跟 useNightmareStyle 走（=valence<-0.3），与 intensity/confidence 无关
+  let ok1 = true;
+  for (const c of [0, 0.4, 0.9]) for (const v of [-0.9, -0.5, -0.31, -0.3, 0, 0.8]) for (const i of [0, 0.5, 0.9]) {
+    const r = routeDream(mk({ valence: v, intensity: i, confidence: c }), {});
+    if (r.offerChatGuide !== (v < -0.3)) ok1 = false;   // 全部噩梦都提供、非噩梦都不提供，不受 i/c 影响
   }
-  ok(!bad, "不变量：confidence<=0.5 时 openChatGuide 恒为 false");
+  ok(ok1, "offer 不变量：offerChatGuide === (valence<-0.3)，与 intensity/confidence 无关");
 }
 { // 阈值边界：valence 恰好 -0.3 不算 dark（严格小于）
   ok(routeDream(mk({ valence: -0.3, intensity: 0.9, confidence: 0.9 }), {}).useNightmareStyle === false, "边界：valence=-0.3 不触发噩梦（需 <-0.3）");
 }
 { // 闩锁：session 已开过，intensity 降到 0 仍保持开
   const s = { chatGuideLatched: true };
-  ok(routeDream(mk({ valence: 0.5, intensity: 0, confidence: 0.9 }), s).openChatGuide === true, "闩锁：已开过的对话入口不因后续降 intensity 而消失");
+  ok(routeDream(mk({ valence: 0.5, intensity: 0, confidence: 0.9 }), s).offerChatGuide === true, "闩锁：已开过的对话入口不因后续降 intensity 而消失");
 }
 { // callRecallEcho 由画廊数量决定
   ok(routeDream(mk({}), { galleryCount: 1 }).callRecallEcho === false && routeDream(mk({}), { galleryCount: 2 }).callRecallEcho === true, "callRecallEcho：画廊 ≥2 才为真");
@@ -59,11 +60,11 @@ const mk = o => ({ valence: 0, intensity: 0.3, mood: "calm", setting: "unclear",
 // ================= B. extractDream 六个用例（真调用）=================
 console.log("\n=== B. extractDream 真实用例 ===");
 const cases = [
-  { in: "我在森林里被一个黑影追，怎么跑都跑不掉。", check: f => f.valence < -0.5 && f.intensity > 0.5 && f.language === "zh" && f.entities.some(e => e.kind === "creature") && routeDream(f, {}).openChatGuide === true, desc: "森林黑影追逐 → valence<-0.5, intensity>0.5, 有creature, zh, 开对话" },
-  { in: "I was flying over a bright ocean and felt completely calm.", check: f => f.valence > 0.5 && f.language === "en" && routeDream(f, {}).openChatGuide === false, desc: "飞越明亮海洋很平静 → valence>0.5, en, 不开对话" },
+  { in: "我在森林里被一个黑影追，怎么跑都跑不掉。", check: f => f.valence < -0.5 && f.intensity > 0.5 && f.language === "zh" && f.entities.some(e => e.kind === "creature") && routeDream(f, {}).offerChatGuide === true, desc: "森林黑影追逐 → valence<-0.5, intensity>0.5, 有creature, zh, 开对话" },
+  { in: "I was flying over a bright ocean and felt completely calm.", check: f => f.valence > 0.5 && f.language === "en" && routeDream(f, {}).offerChatGuide === false, desc: "飞越明亮海洋很平静 → valence>0.5, en, 不开对话" },
   { in: "我梦见在洗衣服。", check: f => Math.abs(f.valence) < 0.3 && f.intensity < 0.3 && routeDream(f, {}).useNightmareStyle === false, desc: "洗衣服 → valence≈0, intensity<0.3, 非噩梦" },
   { in: "很开心，但是又有点害怕。", check: f => typeof f.valence === "number" && f.mood, desc: "喜忧参半 → 有效输出不崩" },
-  { in: "呃……那个……", check: f => f.confidence < 0.3 && !routeDream(f, {}).useNightmareStyle && !routeDream(f, {}).openChatGuide, desc: "含糊无意义 → confidence<0.3, 门控全关" },
+  { in: "呃……那个……", check: f => f.confidence < 0.3 && !routeDream(f, {}).useNightmareStyle && !routeDream(f, {}).offerChatGuide, desc: "含糊无意义 → confidence<0.3, 非噩梦不提供入口" },
   { in: "", check: f => JSON.stringify(f) === JSON.stringify(FALLBACK), desc: "空字符串 → 返回兜底对象，不抛" },
 ];
 for (const c of cases) {

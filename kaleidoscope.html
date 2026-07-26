@@ -72,6 +72,10 @@
   /* 回声：画廊旧梦的意象呼应，一行淡淡的话 */
   .echo{font-size:12px;line-height:1.6;color:var(--accent);text-align:center;max-width:min(92vw,620px);font-style:italic}
   .gal-morph{position:absolute;left:5px;top:5px;font-size:10px;background:var(--accent);color:#15131f;border-radius:6px;padding:1px 5px}
+  /* 噩梦对话入口：所有噩梦都显示，点了才进（offer 模式）*/
+  .nm-offer{display:none;justify-content:center;width:min(92vw,720px)}
+  .nm-offer button{font-size:12px;padding:8px 16px;border-radius:99px;border:1px solid var(--accent);color:var(--accent)}
+  .nm-offer button:hover{background:var(--accent);color:#15131f}
   /* 噩梦对话：状态栏下方的小对话框，AI一句/你一句 */
   .nm-chat{display:none;flex-direction:column;gap:7px;width:min(92vw,720px);font-size:12px;line-height:1.65;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;max-height:230px;overflow-y:auto}
   .nm-chat .ai{color:var(--accent)}
@@ -127,6 +131,7 @@
 
   <div class="genstatus" id="genStatus">写下梦境，点「生成并展开」——左边是 AI 原图，右边自动展开成万花筒</div>
   <div class="echo" id="echo" style="display:none"></div>
+  <div class="nm-offer" id="nmOffer" style="display:none"></div>
   <div class="nm-chat" id="nmChat"></div>
 
   <div class="stage-row">
@@ -328,7 +333,18 @@ function closeJourney(outcome){
 }
 
 // ----- 噩梦对话：AI引导，结局必须由 user 自己说出来；解法图 = 在噩梦原图上 revise -----
-const nmChat=document.getElementById('nmChat'), echoEl=document.getElementById('echo');
+const nmChat=document.getElementById('nmChat'), echoEl=document.getElementById('echo'), nmOffer=document.getElementById('nmOffer');
+let nmPendingOpener='', nmPendingImg=null;
+// offer 模式：所有噩梦都如实显示 + 提供一个入口；点了才进对话（无代价，故不用 intensity 阈值筛）
+function offerNightmare(opener,imgEl){
+  pendingApproveImg=imgEl;   // 噩梦图直接可批准——不点也能收藏
+  nmPendingOpener=opener; nmPendingImg=imgEl;
+  nmOffer.style.display='flex';
+  nmOffer.innerHTML='<button id="nmOfferBtn" title="点了才进；不想聊就直接收藏">🌙 想聊聊这个梦吗？一起把它带向一个好结局</button>';
+  document.getElementById('nmOfferBtn').onclick=()=>{ nmOffer.style.display='none'; enterNightmare(nmPendingOpener,nmPendingImg); };
+  genStatus.textContent='这个梦有点吓人，已如实画下（左）。满意可直接「💾 收藏」，或点下面聊聊、把它带向好结局';
+}
+function hideOffer(){ nmOffer.style.display='none'; }
 let nmMode=false, nmHistory=[], nmRounds=0, nmDream='', nmImgEl=null, nmSnap=null;
 function nmAdd(role,text){ const d=document.createElement('div'); d.className=(role==='assistant')?'ai':'me'; d.textContent=(role==='assistant'?'🌙 ':'🗣 ')+text; nmChat.appendChild(d); nmChat.scrollTop=1e9; }
 function enterNightmare(opener,imgEl){
@@ -367,6 +383,7 @@ async function generateDream(){
   if(nmMode){ dreamEl.value=''; nmSend(dream); return; }   // 噩梦模式：输入框=对话
   if(continuing && lastBaseImageURL){ reviseImage(dream, 'continue'); return; }   // 继续模式：生成=在旧图上编辑
   closeJourney('abandoned');   // 开新梦 = 上一个未收藏的旅程到此为止
+  hideOffer();
   const sketch = sketchInked ? sketchEl.toDataURL('image/png') : '';   // 画了才送，没画就当没这回事
   const digest = memoryDigest();   // 画廊摘要（只带文字/标签/日期，不带图），供服务端找「回声」
   bGen.disabled=true; genStatus.textContent = sketch ? '正在抽风格、读你的草图、生成底图…（约 20 秒）' : '正在抽风格、生成底图…（约 20 秒）';
@@ -392,7 +409,7 @@ async function generateDream(){
       stageK.setImage(BLANK_TEX);    // 右边万花筒先清空，等批准
       if(data.isNightmare && data.opener){
         nmSnap=await downscale(data.image,512);   // 留底：批准解法图时和它一起入库成系列
-        enterNightmare(data.opener,img);          // 噩梦：如实展示 + 开启对话，门控移到解法图
+        offerNightmare(data.opener,img);          // 噩梦：如实展示 + 提供对话入口（点了才进）
       }else{
         pendingApproveImg=img;       // 待批准的底图
         const rf=data.reflection;
@@ -667,7 +684,7 @@ async function saveCurrent(){
       revisions:reviseHistory.slice(), sketch:sketchSnap||null, layout:currentLayout||null, echo:currentEcho||null, morphFrom:nmThumb });
     if(gallery.length>30) gallery=gallery.slice(0,30);
     persistGallery(); renderGallery();
-    if(approving) closeJourney('approved');
+    if(approving){ hideOffer(); closeJourney('approved'); }
     genStatus.textContent = approving ? '✓ 已批准收藏，万花筒展开' : '✓ 已收藏（点画廊可重新展开）';
   }catch(e){ genStatus.textContent='收藏失败：'+e.message; }
 }

@@ -134,20 +134,18 @@ export async function extractDream(dreamText, client = _client) {
 }
 
 // —— 唯一做分支决策的地方。纯函数，无 LLM 调用。所有阈值只在这里出现。——
-// 门控“闩锁”：一旦本次 session 里 openChatGuide 为真，就保持为真（存在 session.chatGuideLatched），
-// 否则后续修订降低了 intensity 时对话入口会中途消失，体验像坏了。routeDream 本身不改 session（保持纯），
-// 由调用方在得到 openChatGuide=true 后把 session.chatGuideLatched 置真来持久化。
+// offer 模式：对话入口对【所有噩梦】显示，用户点了才进（无代价）。因此 offerChatGuide 不再用 intensity 阈值筛，
+// 只跟 useNightmareStyle 走。intensity 只剩一个用途——darkness 这个 dial。
+// 仍保留“闩锁”：一旦本 session 提供过入口就保持提供，避免后续修订让按钮忽隐忽现。routeDream 本身不改 session。
 export function routeDream(form, session = {}) {
   const dark = form.valence < -0.3;
-  const trusted = form.confidence > 0.5;
-  const openChatGuideNow = dark && form.intensity > 0.5 && trusted;
   return {
-    // dials —— 进 prompt 的数值
+    // dials —— 进 prompt 的数值（intensity 只在这里用）
     darkness: dark ? form.intensity : 0,
     warmth: form.valence,
     // gates —— 决定“什么存在”的布尔
     useNightmareStyle: dark,
-    openChatGuide: !!session.chatGuideLatched || openChatGuideNow,
+    offerChatGuide: !!session.chatGuideLatched || dark,   // 所有噩梦都提供对话入口
     callRecallEcho: (session.galleryCount || 0) >= 2,
   };
 }

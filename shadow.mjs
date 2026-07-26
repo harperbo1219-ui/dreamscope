@@ -43,7 +43,7 @@ function push(dream, isNM, form) {
     at: new Date().toISOString(), dream: String(dream).slice(0, 120),
     classify_isNightmare: isNM, valence: form.valence, intensity: form.intensity, mood: form.mood,
     confidence: form.confidence, setting: form.setting, entities: form.entities.length,
-    useNightmareStyle: route.useNightmareStyle, openChatGuide: route.openChatGuide,
+    useNightmareStyle: route.useNightmareStyle, offerChatGuide: route.offerChatGuide,
     agree_style: isNM === route.useNightmareStyle,
   }) + "\n");
   return route;
@@ -56,7 +56,7 @@ if (cmd === "collect") {
   for (const d of dreams) {
     const [isNM, form] = await Promise.all([classifyDream(d), extractDream(d)]);
     const r = push(d, isNM, form);
-    console.log(`  classify=${String(isNM).padEnd(5)} style=${String(r.useNightmareStyle).padEnd(5)} chat=${String(r.openChatGuide).padEnd(5)} v=${String(form.valence).padStart(5)} i=${form.intensity} | ${d}`);
+    console.log(`  classify=${String(isNM).padEnd(5)} style=${String(r.useNightmareStyle).padEnd(5)} chat=${String(r.offerChatGuide).padEnd(5)} v=${String(form.valence).padStart(5)} i=${form.intensity} | ${d}`);
   }
   console.log(`\n完成，已追加到 shadow-extract.jsonl。看汇总：node --env-file=config.env shadow.mjs stats`);
 } else {
@@ -66,16 +66,16 @@ if (cmd === "collect") {
   const n = rows.length;
   const styleDisagree = rows.filter(r => !r.agree_style);
   const neg = rows.filter(r => r.valence < -0.3);          // 会走噩梦风格的
-  const chatOn = rows.filter(r => r.openChatGuide);         // 会开对话的
+  const chatOn = rows.filter(r => r.offerChatGuide);         // 会开对话的
   const pct = (a, b) => b ? Math.round(a / b * 100) + "%" : "-";
   console.log(`\n===== 影子对比汇总（${n} 个梦）=====\n`);
   console.log(`useNightmareStyle 与 classifyDream 一致率：${pct(n - styleDisagree.length, n)}（分歧 ${styleDisagree.length}）`);
-  console.log(`会走噩梦风格(valence<-0.3)：${neg.length}｜会开对话(openChatGuide)：${chatOn.length}`);
+  console.log(`会走噩梦风格(valence<-0.3)：${neg.length}｜会提供对话入口(offerChatGuide)：${chatOn.length}`);
   console.log(`\n--- 风格判定分歧（classify vs extract）---`);
   styleDisagree.forEach(r => console.log(`  classify=${r.classify_isNightmare} style=${r.useNightmareStyle} | v=${r.valence} i=${r.intensity} conf=${r.confidence} | ${r.dream}`));
-  console.log(`\n--- 负面梦的 intensity 分布（定 openChatGuide 阈值用；当前门槛 >0.5）---`);
-  neg.sort((a, b) => a.intensity - b.intensity).forEach(r => console.log(`  i=${r.intensity} chat=${r.openChatGuide} v=${r.valence} | ${r.dream}`));
-  console.log(`\n--- 会被拉进对话的梦（openChatGuide=true，代价最大，重点审）---`);
+  console.log(`\n--- 负面梦的 intensity 分布（intensity 现只作 darkness dial，不再当对话阈值）---`);
+  neg.sort((a, b) => a.intensity - b.intensity).forEach(r => console.log(`  i=${r.intensity} chat=${r.offerChatGuide} v=${r.valence} | ${r.dream}`));
+  console.log(`\n--- 会提供对话入口的梦（offer 模式：点了才进，无代价）---`);
   chatOn.forEach(r => console.log(`  i=${r.intensity} v=${r.valence} conf=${r.confidence} | ${r.dream}`));
-  console.log(`\n提示：若某些“只是有点烦”的梦也开了对话，把 openChatGuide 的 intensity 门槛从 0.5 收到 0.6（只动 intensity，别动 valence）。`);
+  console.log(`\n说明：offer 模式下，对话入口对所有噩梦(valence<-0.3)显示，点了才进，无阈值。intensity 只作 darkness dial。`);
 }

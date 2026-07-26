@@ -36,10 +36,10 @@ function logShadow(dream, isNM, form, route) {
       classify_isNightmare: isNM,
       valence: form.valence, intensity: form.intensity, mood: form.mood,
       confidence: form.confidence, setting: form.setting, entities: form.entities.length,
-      useNightmareStyle: route.useNightmareStyle, openChatGuide: route.openChatGuide,
+      useNightmareStyle: route.useNightmareStyle, offerChatGuide: route.offerChatGuide,
       agree_style: isNM === route.useNightmareStyle,
     }) + "\n");
-    console.log(`[shadow] classify=${isNM} style=${route.useNightmareStyle} chat=${route.openChatGuide} | v=${form.valence} i=${form.intensity} conf=${form.confidence} | ${String(dream).slice(0, 22)}`);
+    console.log(`[shadow] classify=${isNM} style=${route.useNightmareStyle} chat=${route.offerChatGuide} | v=${form.valence} i=${form.intensity} conf=${form.confidence} | ${String(dream).slice(0, 22)}`);
   } catch (e) { console.error("shadow 写入失败:", e.message); }
 }
 
