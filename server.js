@@ -167,9 +167,20 @@ Strict JSON only: {"scene":"...","tags":["..."],"opener":"..."}`;
 
 // 噩梦用的风格变体：保留画风本身，解除「不许画怪物/暗影/恐怖氛围」的禁令
 // （三套 STYLES 的禁令都写在以 "Strictly no text" 开头的那句里，整句替换）
+// 只精确移除「恐惧相关」的禁止词，其余禁止项（防大面积黑、防写实/照片感等）一律保留。
+// 旧写法 /Strictly no text[^.]*\./ 会把整句连同这些护栏一起替换掉——正好在最需要它们的噩梦分支。
+const FEAR_TERMS = [
+  "monsters", "eyes", "dark figures", "black silhouettes", "chase scenes",
+  "looming shapes", "horror mood", "heavy shadows", "threatening scale contrast",
+];
 function nightmareStyle(text) {
-  return text.replace(/Strictly no text[^.]*\./,
-    "Strictly no text, logos, borders, faces or facial features; frightening presences appear as abstract dark silhouettes or looming shapes, never gory or graphic.");
+  let out = text;
+  for (const t of FEAR_TERMS) {
+    out = out.replace(new RegExp(`,\\s*${t}\\b`, "gi"), "")   // 逗号分隔项
+             .replace(new RegExp(`\\s+or\\s+${t}\\b`, "gi"), "");  // 「or xxx」收尾项
+  }
+  return out.replace(/\s{2,}/g, " ").replace(/\s+([.,])/g, "$1")
+    + " Frightening presences may appear as abstract dark silhouettes or looming shapes, never gory or graphic.";
 }
 
 function buildNightmarePrompt(dream, styleText, layout) {
