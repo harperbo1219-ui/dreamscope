@@ -85,6 +85,35 @@ let dreamA, dreamB;
   }
   ok(S.readImage("images/does-not-exist.jpg") === null, "库内但不存在的文件返回 null，不抛");
 }
+// ---------- 收藏标记 / 所有权 / 废稿清理 ----------
+console.log("\n=== saved_at（生成即写行，收藏才进画廊）===");
+{
+  ok(dreamA.saved_at === null, "刚生成的梦 saved_at 为 NULL（还没收藏）");
+  ok(S.listSaved("guest_abc").length === 0, "画廊此刻是空的——废稿不占位");
+  const saved = S.markSaved(dreamA.id, "guest_abc", { tags: ["light", "flower"] });
+  ok(saved && saved.saved_at > 0, "收藏后 saved_at 有值");
+  ok(S.listSaved("guest_abc").length === 1, "画廊里出现一条");
+  ok(S.listDreams("guest_abc").length === 2, "listDreams 仍能看到全部（含废稿）");
+
+  ok(S.markSaved(dreamA.id, "guest_别人") === null, "别人不能收藏我的梦");
+  ok(S.ownsDream(dreamA.id, "guest_abc") === true && S.ownsDream(dreamA.id, "guest_别人") === false,
+    "ownsDream 正确区分归属");
+  ok(S.markSaved("dream_不存在", "guest_abc") === null, "不存在的 id 返回 null，不抛");
+}
+console.log("\n=== purgeUnsaved（1920 原图不清会吃满磁盘）===");
+{
+  S.markSaved(dreamB.id, "guest_abc");        // 留给后面的删除测试，先收藏免得被当废稿清掉
+  const throwaway = S.insertDream({ userId: "guest_abc", rawText: "一张废稿", image: JPEG.toString("base64") });
+  const before = S.listDreams("guest_abc").length;
+  const r0 = S.purgeUnsaved(24 * 3600 * 1000);
+  ok(r0.dreams === 0, "刚生成的废稿还没到期，不清");
+  const r1 = S.purgeUnsaved(-1);              // 阈值设成未来 = 全部到期
+  ok(r1.dreams === 1 && r1.files === 1, `到期的废稿被清掉（${r1.dreams} 行 + ${r1.files} 文件）`);
+  ok(S.getDream(throwaway.id) === null, "废稿那条没了");
+  ok(S.listSaved("guest_abc").length === 2, "收藏过的不受影响");
+  ok(S.listDreams("guest_abc").length === before - 1, "只少了废稿那条");
+}
+
 // ---------- 删除是真删 ----------
 console.log("\n=== 删除（真删，不留软删）===");
 {

@@ -51,7 +51,12 @@ CREATE TABLE IF NOT EXISTS dreams (
   embedding     TEXT,        -- 以后 recurrence 用，先留空
   sketch_json   TEXT,        -- 笔迹：笔画路径 + 颜色 + 粗细
   layout        TEXT,        -- describeSketch 读出来的构图散文
-  has_colour    INTEGER      -- 0/1，用了彩笔没有
+  has_colour    INTEGER,     -- 0/1，用了彩笔没有
+  -- 【任务书之外，被「生成即存原图」逼出来的一列】
+  -- 出图那一刻就要把 1920 原图落盘，否则每生成一张就丢一张。但用户可能连按五次
+  -- 才满意一张，全塞进画廊没法看。所以行在生成时就写，saved_at 只标「收藏了没」。
+  -- NULL = 生成了但没收藏。这【不是软删】：删除仍然是整行 DELETE + 文件 unlink。
+  saved_at      INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_dreams_user ON dreams(user_id, created_at DESC);
 
@@ -86,6 +91,7 @@ const ADDED_COLUMNS = [
   ["dreams", "sketch_json", "TEXT"],
   ["dreams", "layout", "TEXT"],
   ["dreams", "has_colour", "INTEGER"],
+  ["dreams", "saved_at", "INTEGER"],
   ["metrics", "has_colour", "INTEGER"],
 ];
 
@@ -206,6 +212,42 @@ export function insertDream({ userId, rawText, form, scene, image, seed, style, 
 export const getDream = (id) => openDB().prepare("SELECT * FROM dreams WHERE id = ?").get(id) || null;
 export const listDreams = (userId, limit = 100) =>
   openDB().prepare("SELECT * FROM dreams WHERE user_id = ? ORDER BY created_at DESC LIMIT ?").all(userId, limit);
+
+/** 画廊只看收藏过的。废稿留在库里但不出现在这里。 */
+export const listSaved = (userId, limit = 200) =>
+  openDB().prepare("SELECT * FROM dreams WHERE user_id = ? AND saved_at IS NOT NULL ORDER BY saved_at DESC LIMIT ?")
+    .all(userId, limit);
+
+/** 收藏：只有本人能标自己的梦。返回 null 表示不存在或不属于这个人。 */
+export function markSaved(id, userId, extra = {}) {
+  const d = openDB();
+  const row = d.prepare("SELECT * FROM dreams WHERE id = ? AND user_id = ?").get(id, userId);
+  if (!row) return null;
+  // 收藏时可能带上生成之后才产生的东西（修订史、噩梦系列的首帧等）
+  d.prepare("UPDATE dreams SET saved_at = ?, tags = COALESCE(?, tags), scene = COALESCE(?, scene) WHERE id = ?")
+    .run(nowMs(),
+      extra.tags ? (Array.isArray(extra.tags) ? JSON.stringify(extra.tags) : String(extra.tags)) : null,
+      extra.scene ?? null, id);
+  return getDream(id);
+}
+/** 所有权校验：跨用户读图/删图一律当作不存在，不泄露「这个 id 存在」这件事 */
+export const ownsDream = (id, userId) =>
+  !!openDB().prepare("SELECT 1 FROM dreams WHERE id = ? AND user_id = ?").get(id, userId);
+
+/**
+ * 清理废稿：生成了但一直没收藏的。原图是 1920，不清会把磁盘吃满。
+ * 【只提供原语，不自动调度】—— 什么时候清、留多久，由调用方决定。
+ */
+export function purgeUnsaved(olderThanMs = 24 * 3600 * 1000) {
+  const d = openDB();
+  const cutoff = nowMs() - olderThanMs;
+  const rows = d.prepare("SELECT id, image_path FROM dreams WHERE saved_at IS NULL AND created_at < ?").all(cutoff);
+  let files = 0;
+  for (const r of rows) if (removeImage(r.image_path)) files++;
+  const dreams = d.prepare("DELETE FROM dreams WHERE saved_at IS NULL AND created_at < ?").run(cutoff).changes;
+  if (dreams) scrub();
+  return { dreams, files };
+}
 
 // ---------- 删除：真删，没有软删 ----------
 // secure_delete 负责把释放的页填零，但删掉的内容还可能留在 WAL 里，

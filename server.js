@@ -5,6 +5,8 @@ import OpenAI from "openai";
 import { initDreamForm, extractDream, routeDream } from "./dream-form.js";
 // 图片格式嗅探独立成模块：storage.js 也要用，放这里会循环依赖
 import { sniffImage, dataURL } from "./imgtype.js";
+import { ensureUser, insertDream, getDream, listSaved, markSaved, ownsDream,
+         readImage, deleteDream, deleteUser, purgeUnsaved } from "./storage.js";
 export { sniffImage, dataURL };   // 转出去，测试与既有引用不受影响
 import { WebSocketServer } from "ws";
 import { fetch as undiciFetch, setGlobalDispatcher, ProxyAgent } from "undici";
@@ -658,6 +660,25 @@ const app = express();
 app.use(express.json({ limit: "25mb" }));
 app.use(express.static(".")); // 提供 index.html 等静态文件
 
+// ---------- 步骤2：guest 识别 ----------
+// 前端首次访问生成 guest_xxxx 存 localStorage，之后每个请求都带 X-Guest-Id。
+// 服务端第一次见到就在 users 建行。同一台设备再来还是同一个人；换设备就是新人——
+// 游客模式下这可以接受。以后接账号只需把这行的 is_guest 改成 0 并补联系方式，
+// 之前的梦自动跟着走，不用迁数据。
+const GUEST_RE = /^guest_[A-Za-z0-9_-]{6,64}$/;
+app.use((req, _res, next) => {
+  const id = req.get("X-Guest-Id") || req.body?.guestId || "";
+  req.guestId = GUEST_RE.test(id) ? id : null;   // 格式不对就当没有，不要拿它去建行
+  if (req.guestId) { try { ensureUser(req.guestId); } catch (e) { console.error("建用户失败:", e.message); } }
+  next();
+});
+/** 需要身份的接口用这个挡一下 */
+const needGuest = (req, res) => {
+  if (req.guestId) return true;
+  res.status(400).json({ error: "缺少 X-Guest-Id" });
+  return false;
+};
+
 app.post("/generate", async (req, res) => {
   try {
     const dream = (req.body?.dream || "").trim();
@@ -746,6 +767,22 @@ app.post("/generate", async (req, res) => {
       }
     }
 
+    // ---------- 出图这一刻就把 1920 原图落盘 ----------
+    // 【优先级最高的一条】以前只有用户点收藏时才存一张 512 缩略图，原图从来没被保存过——
+    // 每生成一张就丢一张。从这里开始止损：行和原图在生成时就写，saved_at 留空；
+    // 用户点收藏再标 saved_at。没收藏的废稿由 purgeUnsaved 定期清。
+    let dreamId = null;
+    if (req.guestId) {
+      try {
+        const row = insertDream({
+          userId: req.guestId, rawText: dream, form: cls.form || null, scene: interpreted.scene,
+          image: b64, seed, style: style.key, tags: interpreted.tags,
+          sketchJson, layout, hasColour,
+        });
+        dreamId = row.id;
+      } catch (e) { console.error("入库失败（不影响出图）:", e.message); }
+    }
+
     seg.t_server_total = Date.now() - tAll;
     seg.b_img = Math.round(b64.length * 0.75);
     logLatency("generate", sid, seg, { style: style.key, nightmare: cls.isNightmare, sketch: !!sketch, redone: !!reflection?.redone });
@@ -773,6 +810,7 @@ app.post("/generate", async (req, res) => {
       reflection, // 自检结果也亮给用户：机器的反思本身是内容
       echo, // 与画廊旧梦的意象呼应（可能为空）
       image: dataURL(b64),
+      dreamId,   // 前端收藏时用它标 saved_at；没有身份时为 null
     });
   } catch (err) {
     console.error("生成失败:", err.message);
@@ -804,6 +842,94 @@ app.post("/tag", async (req, res) => {
     console.error("打标签失败:", err.message);
     res.status(500).json({ error: err.message });
   }
+});
+
+// ---------- 步骤3：画廊搬到服务端 ----------
+// 前端不再自己存图。列表走 /gallery（只回元数据，不回图片字节），
+// 图片走 /image/:id（按真实 MIME 发）。
+const galleryRow = (r) => ({
+  id: r.id, t: r.saved_at || r.created_at, dream: r.raw_text || "",
+  scene: r.scene || "", style: r.style || null, seed: r.seed,
+  tags: r.tags ? JSON.parse(r.tags) : [], layout: r.layout || null,
+  hasColour: r.has_colour === 1,
+  // palette 不存，读的时候从 sketch_json 现算
+  palette: r.sketch_json ? sketchPalette(JSON.parse(r.sketch_json)).palette : [],
+  img: `/image/${r.id}`,
+});
+
+app.get("/gallery", (req, res) => {
+  if (!needGuest(req, res)) return;
+  try { res.json({ items: listSaved(req.guestId).map(galleryRow) }); }
+  catch (err) { console.error("读画廊失败:", err.message); res.status(500).json({ error: err.message }); }
+});
+
+app.get("/image/:id", (req, res) => {
+  if (!needGuest(req, res)) return;
+  try {
+    // 跨用户一律当作不存在：不泄露「这个 id 存在」这件事
+    if (!ownsDream(req.params.id, req.guestId)) return res.status(404).end();
+    const row = getDream(req.params.id);
+    const img = row?.image_path ? readImage(row.image_path) : null;
+    if (!img) return res.status(404).end();
+    res.set("Content-Type", img.mime);
+    res.set("Cache-Control", "private, max-age=31536000, immutable");   // 内容不会变，可以长缓存
+    res.end(img.buf);
+  } catch (err) { console.error("取图失败:", err.message); res.status(404).end(); }
+});
+
+app.post("/gallery/:id/save", (req, res) => {
+  if (!needGuest(req, res)) return;
+  try {
+    const row = markSaved(req.params.id, req.guestId, { tags: req.body?.tags, scene: req.body?.scene });
+    if (!row) return res.status(404).json({ error: "没有这个梦" });
+    res.json({ ok: true, item: galleryRow(row) });
+  } catch (err) { console.error("收藏失败:", err.message); res.status(500).json({ error: err.message }); }
+});
+
+app.delete("/gallery/:id", (req, res) => {
+  if (!needGuest(req, res)) return;
+  try {
+    if (!ownsDream(req.params.id, req.guestId)) return res.status(404).json({ error: "没有这个梦" });
+    res.json({ ok: true, ...deleteDream(req.params.id) });   // 真删：整行 + 磁盘文件
+  } catch (err) { console.error("删除失败:", err.message); res.status(500).json({ error: err.message }); }
+});
+
+app.delete("/gallery", (req, res) => {
+  if (!needGuest(req, res)) return;
+  try { res.json({ ok: true, ...deleteUser(req.guestId) }); }   // 连 users 那行一起删；metrics 不动
+  catch (err) { console.error("清空失败:", err.message); res.status(500).json({ error: err.message }); }
+});
+
+// ---------- 一次性迁移：把旧的 localStorage 画廊推上来 ----------
+// 【失败必须看得见】：逐条回报成败，前端只有在【全部成功】时才敢清 localStorage。
+// 现有的梦迁丢了是不可恢复的，所以这里宁可整批不清，也不能悄悄吞掉几条。
+app.post("/migrate", (req, res) => {
+  if (!needGuest(req, res)) return;
+  const items = Array.isArray(req.body?.items) ? req.body.items : null;
+  if (!items) return res.status(400).json({ error: "items 必须是数组" });
+  const results = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i] || {};
+    try {
+      if (!it.img) throw new Error("这一条没有图片");
+      const row = insertDream({
+        userId: req.guestId, rawText: it.dream || "", scene: it.scene || "",
+        image: it.img, seed: Number.isInteger(it.seed) ? it.seed : null,
+        style: it.style || null, tags: it.tags || [],
+        sketchJson: null, layout: it.layout || null, hasColour: null,
+        form: it.setting || it.entities ? { setting: it.setting || "", entities: it.entities || [] } : null,
+      });
+      markSaved(row.id, req.guestId);   // 迁进来的都是用户当初收藏过的
+      results.push({ i, ok: true, id: row.id });
+    } catch (e) {
+      console.error(`迁移第 ${i} 条失败:`, e.message);
+      results.push({ i, ok: false, error: e.message, dream: String(it.dream || "").slice(0, 20) });
+    }
+  }
+  const failed = results.filter(r => !r.ok);
+  console.log(`迁移 ${req.guestId}：成功 ${results.length - failed.length}/${items.length}` +
+    (failed.length ? ` ｜ 失败 ${failed.length} 条：${failed.map(f => f.i).join(",")}` : ""));
+  res.json({ total: items.length, ok: results.length - failed.length, failed: failed.length, results });
 });
 
 // ---------- 埋点：每个梦一条 journey，追加写本地 metrics.jsonl ----------
