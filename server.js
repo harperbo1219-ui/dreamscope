@@ -295,6 +295,28 @@ function darknessLevel(darkness) {
   return "dark";
 }
 
+// ---------- resolve 的暖化分级 ----------
+// 一次性跳到温暖 = 「不问就美化」从管线另一头冒出来。暖化必须由用户的投入挣得：
+// 聊了几轮 + 这是第几次改图。梦越重(intensity)越不容易一步到暖 —— 重梦需要更多投入才走到同一档。
+// 分级之后三次 img2img 才有意义：每次再走远一点，读起来是「逐渐化解」，不是「换了张画」。
+// 所有 resolve 相关阈值只在这里出现。
+function resolveWarmth(turnsUsed, imgRound, intensity) {
+  const t = Math.min(Math.max(Number(turnsUsed) || 0, 0), 5) / 5;          // 0..1 对话投入
+  const r = (Math.min(Math.max(Number(imgRound) || 1, 1), 3) - 1) / 2;     // 0..1 改图投入
+  const i = Number.isFinite(intensity) ? Math.min(Math.max(intensity, 0), 1) : 0.5;
+  return Math.max(0, Math.min(1, 0.5 * t + 0.5 * r - 0.3 * i));           // 重梦要多投入才够
+}
+function resolveLevel(w) {
+  if (w < 0.25) return "loosen";    // 只松动：仍是暗的
+  if (w < 0.6) return "lighten";    // 明显透气：天将亮
+  return "warm";                    // 明显温暖：乌云散开
+}
+const RESOLVE_PROMPT = {
+  loosen: "在保持这张图的画风与主体骨架大致不变的基础上，让这个梦稍微松动一点。整体仍然是暗的、仍然是同一个梦——只是暗不再压得那么死：最深的黑往里退一点，画面边缘透进一线微光，出现一两处很小的暖色落点。不要整体提亮，不要变成一张温暖的画。具体变化：",
+  lighten: "在保持这张图的画风与主体骨架大致不变的基础上，让这个梦明显透气。大面积的死黑退成有色的深调（深蓝、深紫、墨绿），画面整体提亮，像天将亮未亮的那一刻，透出清冷的晨光和一些柔和的亮色。仍保留一部分暗，但暗不再是主角。具体变化：",
+  warm: "在保持这张图的画风与主体骨架大致不变的基础上，让这个梦走向它温暖的结局。【色彩必须发生大变化】：原来大面积的黑色、深暗、血红全部褪去或被点亮，整幅画显著提亮、变通透；铺满晨光般的金色、桃色、奶油、薄荷与天蓝等明亮柔和的色彩，像天刚亮、乌云散开的那一刻。画面里不允许再有大块黑色或红色，暗色只可作极少量点缀。具体变化：",
+};
+
 // ---------- 合并版：吃 DreamForm，一次调用产出场景+标签+开场白 ----------
 // 取代 interpretDream / interpretNightmare 两个"各读一遍原文"的函数：这里不再重新判断梦，
 // 直接用已提取的 setting/entities/mood，并用 darkness(0..1) 这个连续 dial 决定"多暗"——
@@ -502,6 +524,15 @@ app.post("/generate", async (req, res) => {
       interpreted = await interpretDream(dream);
       prompt = buildPrompt(interpreted.scene, style.text, layout);
     }
+    // 门：是否提供对话入口，由 routeDream 决定（老路径无 route 时退回 isNightmare）。
+    // 前端只读这一个字段——不再靠 opener 是否为空串隐式判断。因此门为真时 opener 必须有内容。
+    const offerChatGuide = cls.route ? cls.route.offerChatGuide : cls.isNightmare;
+    if (offerChatGuide && !opener) {
+      opener = (cls.form && cls.form.language === "en")
+        ? "That dream sounds heavy. Want to talk about it — would it feel different with a little more warmth or company?"
+        : "这个梦听起来不轻松。想聊聊吗——如果多一点力量或陪伴，它会不会不一样？";
+    }
+
     // 回声：与出图并发，找画廊里的意象呼应（找不到就是空串）
     const echo = await recallEcho(dream, cls.form || { setting: "", entities: [] }, digest);
     console.log(
@@ -534,7 +565,8 @@ app.post("/generate", async (req, res) => {
     res.json({
       style: style.key,
       isNightmare: cls.isNightmare,
-      opener, // 噩梦时：对话的第一句（美梦为 null）
+      offerChatGuide, // 唯一的门：前端据此决定要不要显示「想聊聊吗」入口
+      opener, // 门为真时：对话的第一句（门为假时为 null）
       scene: interpreted.scene,
       tags: interpreted.tags,
       layout, // 回传：让用户看见机器把草图读成了什么（读错了才好改）
@@ -656,9 +688,12 @@ app.post("/nightmare-chat", async (req, res) => {
 // ---------- 修订/延续：真·图生图——拿旧图当画布，按指令编辑（不选风格，风格随原图）----------
 app.post("/revise", async (req, res) => {
   try {
-    const { image, advice, mode, sketch } = req.body || {};
+    const { image, advice, mode, sketch, turnsUsed = 0, imgRound = 1, intensity = null } = req.body || {};
     // 光重画草图、一句话不说，也是一次合法的修订
     if (!image || !(advice || sketch)) return res.status(400).json({ error: "缺少图片，或既没意见也没草图" });
+    // resolve 专用：这次能暖到什么程度，由「聊了几轮 + 第几次改图 + 梦有多重」共同决定
+    const warmth = mode === "resolve" ? resolveWarmth(turnsUsed, imgRound, intensity) : 0;
+    const resolveTier = resolveLevel(warmth);
     // 沿用前端带来的 seed（同一血脉的修改）；没有就新生成一个，同样记录下来
     const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 2147483647);
 
@@ -674,7 +709,7 @@ app.post("/revise", async (req, res) => {
       const prefix = mode === "continue"
         ? "在保持这张图的画风、配色、构图和主体不变的基础上，让这个梦继续发展、自然演变："
         : mode === "resolve"
-          ? "在保持这张图的画风与主体骨架大致不变的基础上，让这个梦走向它温暖的结局。【色彩必须发生大变化】：原来大面积的黑色、深暗、血红全部褪去或被点亮，整幅画显著提亮、变通透；铺满晨光般的金色、桃色、奶油、薄荷与天蓝等明亮柔和的色彩，像天刚亮、乌云散开的那一刻。画面里不允许再有大块黑色或红色，暗色只可作极少量点缀。具体变化："
+          ? RESOLVE_PROMPT[resolveTier]      // 暖化程度由投入决定，见 resolveWarmth
           : "在保持这张图的画风、配色与整体构图不变的前提下，只按要求修改：";
       editPrompt = prefix + advice + tail;
     }
@@ -690,8 +725,9 @@ app.post("/revise", async (req, res) => {
     const b64 = data?.data?.[0]?.b64_json;
     if (!b64) throw new Error("未返回图片（此出图模型可能不支持图生图）");
     console.log(`编辑(${mode || "revise"}): ${String(advice || "(只改构图)").slice(0, 30)}` +
+      (mode === "resolve" ? ` | 暖化:${resolveTier}(w=${warmth.toFixed(2)} 轮=${turnsUsed} 图=${imgRound} i=${intensity})` : "") +
       (layout ? ` | 新构图:${layout.slice(0, 40)}` : ""));
-    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout, seed });
+    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout, seed, resolveTier: mode === "resolve" ? resolveTier : null });
   } catch (err) {
     console.error("修订/延续失败:", err.message);
     res.status(500).json({ error: err.message });

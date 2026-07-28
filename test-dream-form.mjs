@@ -43,9 +43,9 @@ const mk = o => ({ valence: 0, intensity: 0.3, mood: "calm", setting: "unclear",
 { // 阈值边界：valence 恰好 -0.3 不算 dark（严格小于）
   ok(routeDream(mk({ valence: -0.3, intensity: 0.9, confidence: 0.9 }), {}).useNightmareStyle === false, "边界：valence=-0.3 不触发噩梦（需 <-0.3）");
 }
-{ // 闩锁：session 已开过，intensity 降到 0 仍保持开
-  const s = { chatGuideLatched: true };
-  ok(routeDream(mk({ valence: 0.5, intensity: 0, confidence: 0.9 }), s).offerChatGuide === true, "闩锁：已开过的对话入口不因后续降 intensity 而消失");
+{ // 门只有一个来源：offerChatGuide 恒等于 useNightmareStyle，不受任何 session 状态影响
+  const s = { chatGuideLatched: true, galleryCount: 9 };   // 传什么 session 都不该改变这个门
+  ok(routeDream(mk({ valence: 0.5, intensity: 0, confidence: 0.9 }), s).offerChatGuide === false, "闩锁已删除：非噩梦不因任何 session 状态而提供入口");
 }
 { // callRecallEcho 由画廊数量决定
   ok(routeDream(mk({}), { galleryCount: 1 }).callRecallEcho === false && routeDream(mk({}), { galleryCount: 2 }).callRecallEcho === true, "callRecallEcho：画廊 ≥2 才为真");

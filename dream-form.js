@@ -136,7 +136,8 @@ export async function extractDream(dreamText, client = _client) {
 // —— 唯一做分支决策的地方。纯函数，无 LLM 调用。所有阈值只在这里出现。——
 // offer 模式：对话入口对【所有噩梦】显示，用户点了才进（无代价）。因此 offerChatGuide 不再用 intensity 阈值筛，
 // 只跟 useNightmareStyle 走。intensity 只剩一个用途——darkness 这个 dial。
-// 仍保留“闩锁”：一旦本 session 提供过入口就保持提供，避免后续修订让按钮忽隐忽现。routeDream 本身不改 session。
+// 曾经有过 chatGuideLatched“闩锁”，但 /generate 从不传 session 状态进来，它永远不生效 —— 已删除。
+// 门只有这一个来源：前端直接用 /generate 回传的 offerChatGuide，不再靠 opener 字符串是否为空隐式判断。
 export function routeDream(form, session = {}) {
   const dark = form.valence < -0.3;
   return {
@@ -145,7 +146,7 @@ export function routeDream(form, session = {}) {
     warmth: form.valence,
     // gates —— 决定“什么存在”的布尔
     useNightmareStyle: dark,
-    offerChatGuide: !!session.chatGuideLatched || dark,   // 所有噩梦都提供对话入口
+    offerChatGuide: dark,   // 所有噩梦都提供对话入口
     callRecallEcho: (session.galleryCount || 0) >= 2,
   };
 }
