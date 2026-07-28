@@ -313,6 +313,25 @@ function darknessLevel(darkness) {
   return "dark";
 }
 
+// ---------- 摇一摇的力度分档 ----------
+// 【实测】doubao-seedream-5-0 的 img2img 没有 strength / denoise 这类参数：
+// 未知参数会被静默吞掉（塞 __nonsense_param__ 也返回 200），只有 guidance_scale /
+// watermark / negative_prompt 会被按名字校验。所以力度只能用措辞表达——粗糙，
+// 但 RESOLVE_PROMPT 那三档已经证明措辞分档确实出得来效果。
+// 三档就够，不做连续插值（和 darkness 同一个理由：中间态无法验证也无法复现）。
+const SHAKE_PROMPT = [
+  // 轻晃：涟漪一下，构图颜色都保留
+  "像有人轻轻晃了一下这张画：主体、构图、配色全部保持不变，只让画面像水面被碰了一下那样泛起细小的涟漪——边缘轻微流动，纹理略微错位，光斑轻轻晃了晃。改动要很小，一眼还是同一张画。",
+  // 中等：认得出是同一个梦，细节重排
+  "像有人摇动了这张画：主体和整体氛围保持不变，但画面里的元素被摇散又重新落定——位置和疏密重新安排，次要的细节换了模样，颜色略有偏移。要能一眼认出还是同一个梦，但确实被摇过了。",
+  // 用力：只留主体和情绪，其余重来
+  "像有人用力摇散了这张画：只保留画面的主体和情绪基调，其余全部重新落定——构图打散重排，背景、纹理、次要元素统统换过，配色明显改变。仍是同一个梦的另一种样子，不是另一个梦。",
+];
+function shakePrompt(tier) {
+  const t = Math.max(0, Math.min(2, Number(tier) || 0));
+  return SHAKE_PROMPT[t];
+}
+
 // ---------- resolve 的暖化分级 ----------
 // 一次性跳到温暖 = 「不问就美化」从管线另一头冒出来。暖化必须由用户的投入挣得：
 // 聊了几轮 + 这是第几次改图。梦越重(intensity)越不容易一步到暖 —— 重梦需要更多投入才走到同一档。
@@ -789,9 +808,9 @@ app.post("/nightmare-chat", async (req, res) => {
 // ---------- 修订/延续：真·图生图——拿旧图当画布，按指令编辑（不选风格，风格随原图）----------
 app.post("/revise", async (req, res) => {
   try {
-    const { image, advice, mode, sketch, turnsUsed = 0, imgRound = 1, intensity = null, priorEdits = [] } = req.body || {};
-    // 光重画草图、一句话不说，也是一次合法的修订
-    if (!image || !(advice || sketch)) return res.status(400).json({ error: "缺少图片，或既没意见也没草图" });
+    const { image, advice, mode, sketch, turnsUsed = 0, imgRound = 1, intensity = null, priorEdits = [], shakeTier = null } = req.body || {};
+    // 光重画草图、一句话不说，也是一次合法的修订；摇一摇也不需要意见（力度就是意见）
+    if (!image || !(advice || sketch || mode === "shake")) return res.status(400).json({ error: "缺少图片，或既没意见也没草图" });
     // resolve 专用：这次能暖到什么程度，由「聊了几轮 + 第几次改图 + 梦有多重」共同决定
     const warmth = mode === "resolve" ? resolveWarmth(turnsUsed, imgRound, intensity) : 0;
     const resolveTier = resolveLevel(warmth);
@@ -816,12 +835,17 @@ app.post("/revise", async (req, res) => {
       editPrompt = `保持这张图的画风、配色与笔触完全不变，但把画面重新安排成：${layout}`
         + (advice ? `。同时：${advice}` : "") + tail;
     } else {
-      const prefix = mode === "continue"
-        ? "在保持这张图的画风、配色、构图和主体不变的基础上，让这个梦继续发展、自然演变："
-        : mode === "resolve"
-          ? priorBlock + RESOLVE_PROMPT[resolveTier]      // 暖化程度由投入决定，见 resolveWarmth
-          : "在保持这张图的画风、配色与整体构图不变的前提下，只按要求修改：";
-      editPrompt = prefix + advice + tail;
+      if (mode === "shake") {
+        // 摇一摇：力度就是全部指令，没有 advice。画风必须锁住——摇的是这张画，不是换一张。
+        editPrompt = "保持这张图的画风与笔触不变。" + shakePrompt(shakeTier) + tail;
+      } else {
+        const prefix = mode === "continue"
+          ? "在保持这张图的画风、配色、构图和主体不变的基础上，让这个梦继续发展、自然演变："
+          : mode === "resolve"
+            ? priorBlock + RESOLVE_PROMPT[resolveTier]      // 暖化程度由投入决定，见 resolveWarmth
+            : "在保持这张图的画风、配色与整体构图不变的前提下，只按要求修改：";
+        editPrompt = prefix + advice + tail;
+      }
     }
 
     const body = { model: MODEL, prompt: editPrompt, image, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1, seed };
@@ -835,7 +859,7 @@ app.post("/revise", async (req, res) => {
     const b64 = data?.data?.[0]?.b64_json;
     if (!b64) throw new Error("未返回图片（此出图模型可能不支持图生图）");
     seg.t_server_total = Date.now() - tAll; seg.b_img = Math.round(b64.length * 0.75);
-    logLatency("revise", sid, seg, { mode: mode || "revise", tier: mode === "resolve" ? resolveTier : null });
+    logLatency("revise", sid, seg, { mode: mode || "revise", tier: mode === "resolve" ? resolveTier : (mode === "shake" ? shakeTier : null) });
     console.log(`⏱ revise(${mode || "revise"}) ${seg.t_server_total}ms = 出图${seg.t_image}+读${seg.t_image_read}${seg.t_sketch ? " 草图" + seg.t_sketch : ""} | 入图${Math.round(seg.b_in / 1024)}KB 出图${Math.round(seg.b_img / 1024)}KB [${CHANNEL}]`);
     console.log(`编辑(${mode || "revise"}): ${String(advice || "(只改构图)").slice(0, 30)}` +
       (mode === "resolve" ? ` | 暖化:${resolveTier}(w=${warmth.toFixed(2)} 轮=${turnsUsed} 图=${imgRound} i=${intensity})` : "") +

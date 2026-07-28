@@ -37,6 +37,9 @@ const uint16_t SERVER_PORT = 3000;       // server.js 的端口
 // 静止时加速度幅值≈9.8；抖动越猛偏离越大。阈值越大越难触发。
 const float SHAKE_THRESHOLD = 12.0;        // m/s^2
 const unsigned long SHAKE_COOLDOWN = 3000; // ms，触发后冷却，防止连发
+// 越过阈值后再采样这么久，取这段里的最大值当「力度」再发出去。
+// 不这样做的话测到的是起跳值不是峰值 —— 轻晃和用力会报出同一个数，三档就分不开。
+const unsigned long SHAKE_PEAK_WINDOW = 150; // ms
 
 Adafruit_MPU6050 mpu;
 WebSocketsClient ws;
@@ -122,10 +125,26 @@ void loop() {
   float mag = sqrt(a.acceleration.x * a.acceleration.x +
                    a.acceleration.y * a.acceleration.y +
                    a.acceleration.z * a.acceleration.z);
-  if (fabs(mag - 9.8) > SHAKE_THRESHOLD && millis() - lastShake > SHAKE_COOLDOWN) {
+  float dev = fabs(mag - 9.8);
+  if (dev > SHAKE_THRESHOLD && millis() - lastShake > SHAKE_COOLDOWN) {
     lastShake = millis();
-    Serial.println("SHAKE");
-    ws.sendTXT("SHAKE");
+    // 采峰值：越过阈值后继续读 150ms，取这段里最大的偏离量
+    float peak = dev;
+    unsigned long t0 = millis();
+    while (millis() - t0 < SHAKE_PEAK_WINDOW) {
+      mpu.getEvent(&a, &g, &temp);
+      float m2 = sqrt(a.acceleration.x * a.acceleration.x +
+                      a.acceleration.y * a.acceleration.y +
+                      a.acceleration.z * a.acceleration.z);
+      float d2 = fabs(m2 - 9.8);
+      if (d2 > peak) peak = d2;
+      ws.loop();          // 别在这 150ms 里把 WS 饿死
+      delay(5);
+    }
+    // 力度随事件一起发；网页按它切三档（阈值在 kaleido.js 的 SHAKE_CUT）
+    String msg = "SHAKE:" + String(peak, 1);
+    Serial.println(msg);
+    ws.sendTXT(msg);
   }
 
   // —— 编码器变化 ——

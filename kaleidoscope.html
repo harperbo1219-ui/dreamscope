@@ -469,6 +469,7 @@ async function generateDream(){
       latMark('t_img_download', tDec);   // data: URL，所以这段是纯解码+上屏，不含网络
       stageS.setImage(img);          // 只在左边显示原图
       stageK.setImage(BLANK_TEX);    // 右边万花筒先清空，等批准
+      shakeRelease();   // 新图到了，摇动的余波收回
       latMark('t_visitor');          // ← 唯一真正重要的数字：图完整出现在墙上
       // 摇一摇触发的这次，另记「摇动到达浏览器 → 图上墙」
       if(window.__shakeAt){ latSet('t_visitor_shake', performance.now()-window.__shakeAt); window.__shakeAt=null; }
@@ -496,22 +497,28 @@ bGen.addEventListener('click',generateDream);
 // ----- 修订：图待批准时再说话 = 提改进意见 -> /revise 锁风格重出图（最多3次）-----
 async function reviseImage(advice, mode){
   if(!lastBaseImageURL) return;
+  if(mode!=='shake' && !advice && !(sketchInked && sketchDirty)) return;   // 只有摇一摇允许没有意见
+  // 档位在发请求这一刻就定死：改图要跑 30 秒，期间又摇一次会把全局 lastShakeTier 改掉，
+  // 那样出图用的档和状态栏说的档就对不上了。
+  const tierNow = (mode==='shake') ? (lastShakeTier ?? 1) : null;
   if(mode==='resolve'){
     if(!nmImgRound) nmFullImg=lastBaseImageURL;      // 只在第一次留底：蜕变动画的首帧永远是那张噩梦原图
     nmImgRound++;                                    // 第几次解法改图 —— 每次可以再走远一点
   }
-  const sketch = (sketchInked && sketchDirty) ? sketchEl.toDataURL('image/png') : '';  // 只有重画过，绘图才介入
+  // 只有重画过，绘图才介入；摇一摇不带草图（摇的是这张画，不是按草图重排）
+  const sketch = (mode!=='shake' && sketchInked && sketchDirty) ? sketchEl.toDataURL('image/png') : '';
   bGen.disabled=true;
   const sid=latStart(mode==='resolve'?'resolve':(mode==='continue'?'continue':'revise'));   // 观众的时钟
   latSet('b_in_upload', Math.round((lastBaseImageURL||'').length*0.75));
   latSet('b_sketch_upload', sketch ? Math.round(sketch.length*0.75) : 0);
-  genStatus.textContent = (mode==='continue') ? '正在延续这个梦…（约 20 秒）'
+  genStatus.textContent = (mode==='shake') ? ['〰️ 轻晃…画面正在泛起涟漪（约 30 秒）','💫 摇动…这个梦正在重新落定（约 30 秒）','💥 用力摇散…只留下主体和情绪（约 30 秒）'][tierNow]
+    : (mode==='continue') ? '正在延续这个梦…（约 20 秒）'
     : (sketch ? '正在按你画的新构图重排…（约 20 秒）' : '正在按你的意见修订…（约 20 秒）');
   try{
     const tReq=performance.now();
     const r=await fetch('/revise',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({sid, style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode, sketch, seed:currentSeed,
-        turnsUsed:nmTurnsUsed, imgRound:nmImgRound, intensity:currentIntensity,
+        turnsUsed:nmTurnsUsed, imgRound:nmImgRound, intensity:currentIntensity, shakeTier:tierNow,
         // 解法链的第2、3步：把前面已经做过的改动一起送去，免得重复要求同一件事
         priorEdits:(mode==='resolve'?reviseHistory.map(h=>h.advice).filter(Boolean):[])})});
     const data=await r.json();
@@ -540,6 +547,7 @@ async function reviseImage(advice, mode){
     img.onload=()=>{
       latMark('t_img_download', tDec);
       stageS.setImage(img); stageK.setImage(BLANK_TEX); pendingApproveImg=img;
+      shakeRelease();   // 新图到了，摇动的余波收回
       latMark('t_visitor');   // ← 点击 → 新图上墙
       latEnd({ mode:mode||'revise', t_server_total:data.seg?.t_server_total ?? null });
       currentScene=data.scene||currentScene; currentTags=data.tags||currentTags;
@@ -550,6 +558,9 @@ async function reviseImage(advice, mode){
         const tierTip={loosen:'暗色刚开始松动',lighten:'天将亮',warm:'乌云散开'}[data.resolveTier]||'';
         genStatus.textContent='✨ 解法梦境已生成（第 '+nmImgRound+'/3 步'+(tierTip?'·'+tierTip:'')+'），右侧正在播放蜕变 — 点「💾 收藏」批准存为同一系列'+(nmImgRound<3?'，或再说一句让它走得更远':'');
         if(nmFullImg){ showMorph(nmFullImg, data.image); if(journey) journey.morph=true; }   // 第三格自动播「噩梦→解法」溶解
+      }
+      else if(mode==='shake'){
+        genStatus.textContent=['〰️ 涟漪过后的样子','💫 摇过之后的样子','💥 摇散重组后的样子'][tierNow]+' — 满意点「💾 收藏」，或再摇一次';
       }
       else { reviseCount++; if(journey) journey.revises=reviseCount; genStatus.textContent='第 '+reviseCount+'/3 次修订完成 — 满意点「💾 收藏」批准，或再说一次继续改'; }
     };
@@ -623,7 +634,7 @@ cv.addEventListener('pointerup',()=>drag=null);
 // ----- Arduino 传感器联动（WebSocket）-----
 // ESP 抖动发 "SHAKE" -> 重新生成；转编码器发 "ROT:n" -> 万花筒按角度旋转
 const STEPS_PER_REV = 15;   // 编码器转一圈的格数（实测约 14~15，手感不对就调这个数）
-let sensorSocket=null, shownURL=null;
+let sensorSocket=null, shownURL=null, lastShakeTier=null;   // 最近一次摇动的档位，供改图力度用
 function shareImg(u){ shownURL=u; try{ if(sensorSocket&&sensorSocket.readyState===1) sensorSocket.send('IMG:'+u); }catch(_){} }
 function shareRot(){ try{ if(sensorSocket&&sensorSocket.readyState===1) sensorSocket.send('RTW:'+twistTarget); }catch(_){} }
 function connectSensors(){
@@ -632,10 +643,18 @@ function connectSensors(){
   sensorSocket = s;
   s.onmessage = (e)=>{
     const m = (e.data||'').toString().trim();
-    if(m === 'SHAKE'){
+    if(m.indexOf('SHAKE')===0){        // 兼容裸 "SHAKE" 与带力度的 "SHAKE:23.4"
       window.__shakeAt = performance.now();   // 仪表：摇动到达浏览器的时刻（ESP→服务端那一跳要硬件才测得到）
+      const k = shakeKickFromMsg(m);          // ← 摇的瞬间万花筒就动，不等生成结果
+      lastShakeTier = k.tier;
+      // 上一张还在跑：万花筒照样立刻反应（反馈永远给），但别谎称在改图
+      genStatus.textContent = bGen.disabled
+        ? ['〰️ 轻轻晃了一下','💫 摇了一下','💥 用力摇了一下'][k.tier] + '——上一张还在生成，这次先只晃画面'
+        : ['〰️ 轻轻晃了一下…','💫 摇动了这个梦…','💥 用力摇散了这个梦…'][k.tier];
       if(recording){ pendingGenerate=true; bMic.click(); }   // 录音中：抖动 = 结束说话并自动生成
-      else if(!bGen.disabled){ generateDream(); }            // 空闲：抖动 = 重新生成；生成中(disabled)忽略
+      // 已有图 → 晃「现在这张」（img2img，实测 30 秒）；还没有图 → 才是重新生成（59 秒）。
+      // 「晃一晃这张画」本来就比「换一张」更贴这个动作。
+      else if(!bGen.disabled){ lastBaseImageURL ? reviseImage('', 'shake') : generateDream(); }
     } else if(m.startsWith('ROT:')){
       const n = parseInt(m.slice(4), 10);
       if(!isNaN(n)){ twistTarget = -n * (2*Math.PI/STEPS_PER_REV); shareRot(); }   // 旋钮角度(反向) + 同步圆屏
@@ -659,6 +678,7 @@ document.getElementById('bPause').onclick=function(){ playing=!playing; this.tex
 function frame(now){
   const dt=(now-last)/1000; last=now;
   if(playing) auto += dt*filterSpeeds[filterMode];
+  shakeStep(dt);                           // 摇动包络衰减（不受暂停影响：它是反馈，不是装饰）
   twist += (twistTarget - twist) * 0.15;   // 平滑缓动到目标角度
   stageK.draw(twist, now, 1.0);   // 左：万花筒（纯旋钮驱动，去掉环境自转，与圆屏一致）
   stageS.draw(0.0, now, 0.0);          // 右：原图

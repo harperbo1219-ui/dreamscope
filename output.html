@@ -40,6 +40,7 @@ let twist=0, twistTarget=0, auto=0, last=performance.now();
 function frame(now){
   const dt=(now-last)/1000; last=now;
   auto += dt*0.026;
+  shakeStep(dt);                      // 圆屏也跟着摇 —— 观众看的是这块屏
   twist += (twistTarget - twist)*0.15;
   stage.draw(twist, now, 1.0);
   requestAnimationFrame(frame);
@@ -53,7 +54,9 @@ function connect(){
   ws.onmessage = function(e){
     const m = String(e.data||'').trim();
     if(m.indexOf('IMG:')===0){
-      const img=new Image(); img.onload=function(){ stage.setImage(img); }; img.src=m.slice(4);
+      const img=new Image(); img.onload=function(){ stage.setImage(img); shakeRelease(); }; img.src=m.slice(4);
+    } else if(m.indexOf('SHAKE')===0){
+      shakeKickFromMsg(m);            // 摇的瞬间圆屏就反应，不等新图
     } else if(m.indexOf('RTW:')===0){
       const v=parseFloat(m.slice(4));       // 直接采用操作页广播的旋转角(含旋钮+鼠标)
       if(!isNaN(v)) twistTarget = v;

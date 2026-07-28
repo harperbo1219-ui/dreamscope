@@ -12,6 +12,8 @@ uniform float u_rotation;
 uniform float u_shader_on;
 uniform float u_time;
 uniform float u_filter_mode;
+uniform float u_shake;        // 0..1 摇动包络（JS 侧衰减；用力档会保持到新图到达）
+uniform float u_shake_tier;   // 0=轻晃 1=中等 2=用力
 varying vec2 v_uv;
 const float PI = 3.141592653589793;
 mat2 rotate2d(float angle){ float s=sin(angle),c=cos(angle); return mat2(c,-s,s,c); }
@@ -66,24 +68,48 @@ void main(){
   }
 
   vec2 p = (gl_FragCoord.xy - 0.5*u_resolution)/min(u_resolution.x,u_resolution.y);
-  vec2 sourceP = p * rotate2d(u_rotation);
   float radius = length(p);
+
+  // ---- 摇动反应：三档必须一眼分得出，所以各用一种不同的形变，而不是同一效果调大小 ----
+  float s = clamp(u_shake, 0.0, 1.0);
+  float tLight = s * step(u_shake_tier, 0.5);                              // 档0
+  float tMid   = s * step(0.5, u_shake_tier) * step(u_shake_tier, 1.5);    // 档1
+  float tHard  = s * step(1.5, u_shake_tier);                              // 档2
+
+  // 轻晃：从中心荡出一圈涟漪（沿半径的行波），折叠角轻微颤动
+  float ripple = sin(radius*26.0 - u_time*9.0) * tLight * 0.055;
+  // 中等：整体撞一下 + 轻微旋转
+  vec2  jolt   = vec2(sin(u_time*23.0), cos(u_time*19.0)) * tMid * 0.075;
+  float spin   = tMid * 0.45 * sin(u_time*11.0);
+  // 用力：折叠数暴增（画面碎成更多片）+ 半径外炸
+  float burst  = tHard * 0.16 * (1.0 + sin(u_time*7.0)*0.3);
+
+  vec2 sourceP = (p + jolt) * rotate2d(u_rotation + spin);
   float angle = atan(sourceP.y, sourceP.x);
 
-  float slices = 8.0;
+  float slices = 8.0 + floor(tHard * 16.0);   // 8 → 最多 24 片
   float sector = 2.0*PI/slices;
   float wedge = mod(angle + PI, sector);
-  float folded = abs(wedge - sector*0.5);
+  float folded = abs(wedge - sector*0.5) + tLight*0.10*sin(u_time*13.0);
 
-  float breathing = 1.0 + 0.012*sin(u_time*0.7 + radius*8.0);
+  float breathing = 1.0 + 0.012*sin(u_time*0.7 + radius*8.0) + ripple + burst;
   vec2 mirrorP = vec2(cos(folded), sin(folded)) * radius * breathing;
   mirrorP *= rotate2d(-0.22 + u_rotation*0.18);
 
   vec2 kUv = coverUv(mirrorP*0.88 + 0.5, u_resolution, u_image_size);
   vec2 detailUv = coverUv((mirrorP*0.74 + vec2(0.045*sin(u_time*0.23), 0.035*cos(u_time*0.19))) + 0.5, u_resolution, u_image_size);
 
-  vec4 kPx = cutoutSample(kUv);
-  vec4 detailPx = cutoutSample(detailUv);
+  // 中等：碎片按扇区短暂错位（每片各错各的，所以看得出是「碎了」不是「整体移了」）
+  float wedgeId = floor((angle + PI) / sector);
+  vec2 shard = vec2(hash21(vec2(wedgeId,1.0))-0.5, hash21(vec2(wedgeId,7.0))-0.5) * tMid * 0.13;
+  vec4 kPx = cutoutSample(kUv + shard);
+  vec4 detailPx = cutoutSample(detailUv + shard);
+  // 用力：颜色抖动（R/B 分道），把「炸开」这件事在颜色上也说一遍
+  if(tHard > 0.001){
+    vec2 ca = vec2(0.012, -0.009) * tHard;
+    kPx.r = cutoutSample(kUv + shard + ca).r;
+    kPx.b = cutoutSample(kUv + shard - ca).b;
+  }
 
   float baseWeight = max(kPx.a, 0.001);
   float detailWeight = detailPx.a * 0.18;
@@ -133,6 +159,40 @@ void main(){
 
   gl_FragColor = vec4(color,alpha);
 }`;
+// ---------- 摇动包络（操作页和圆屏共用，所以放这里）----------
+// 摇的瞬间就要有反应：WS 中继实测 0ms，力度到浏览器时新图还要 30 秒才来。
+// 没有这一步，用户没法把「我摇得重」和「图变得多」联系起来。
+// 三档各自的收法不同：轻晃很快回稳；中等一秒内回位；用力缓慢收回，
+// 并且【保持】到新图到达（shakeRelease()）——收回过程本身就是等待的进度条。
+const SHAKE = { tier: 0, amp: 0, hold: false, decay: 1 };
+function kickShake(tier){
+  SHAKE.tier = Math.max(0, Math.min(2, tier|0));
+  SHAKE.amp = 1;
+  SHAKE.hold = SHAKE.tier === 2;                 // 用力档：撑住，等新图
+  SHAKE.decay = [3.2, 1.0, 0.28][SHAKE.tier];    // 每秒衰减率：快 / 一秒 / 慢
+}
+function shakeRelease(){ SHAKE.hold = false; }   // 新图到了，让它收完
+// 力度 → 档位。固件发的是 |加速度模长 - 9.8|，触发阈值本身是 12.0，所以值总是 >12。
+// 阈值先随便定，摇着不对就改这两个数（只有这一处）。
+const SHAKE_CUT = [18, 30];                      // <18 轻晃 ｜ 18~30 中等 ｜ >30 用力
+function shakeTierOf(force){
+  if(!Number.isFinite(force)) return 1;          // 老固件只发裸 "SHAKE" → 走中间档，不至于没反应
+  return force < SHAKE_CUT[0] ? 0 : (force < SHAKE_CUT[1] ? 1 : 2);
+}
+// 收 "SHAKE" 或 "SHAKE:23.4"
+function shakeKickFromMsg(msg){
+  const m = String(msg||"");
+  const force = m.indexOf(":") >= 0 ? parseFloat(m.slice(m.indexOf(":")+1)) : NaN;
+  const tier = shakeTierOf(force);
+  kickShake(tier);
+  return { tier, force };
+}
+function shakeStep(dt){
+  if(SHAKE.amp <= 0) return;
+  const floor = SHAKE.hold ? 0.35 : 0;           // 撑住时不低于这个值
+  SHAKE.amp = Math.max(floor, SHAKE.amp - SHAKE.decay*dt);
+}
+
 function makeStage(canvas){
   const gl = canvas.getContext('webgl',{alpha:true,premultipliedAlpha:false,preserveDrawingBuffer:true});
   function sh(t,src){ const s=gl.createShader(t); gl.shaderSource(s,src); gl.compileShader(s);
@@ -180,6 +240,8 @@ function makeStage(canvas){
     gl.uniform1f(U('u_shader_on'),shaderOn);
     gl.uniform1f(U('u_time'),now/1000);
     gl.uniform1f(U('u_filter_mode'),filterMode);
+    gl.uniform1f(U('u_shake'),SHAKE.amp);
+    gl.uniform1f(U('u_shake_tier'),SHAKE.tier);
     gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
   }
   return {setImage,setVideo,clearVideo,resize,draw};
