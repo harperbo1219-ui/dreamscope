@@ -121,8 +121,11 @@
     <canvas id="sketch" width="512" height="512"></canvas>
     <div class="sketch-side">
       <div class="hint" style="text-align:left;max-width:none">画出<b>东西在哪、多大、谁压着谁</b>——语言说不清的那一维。<br>只作<b>构图参考</b>，画风仍由系统决定，不会照抄你的线条。</div>
+      <div id="penBar" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"></div>
+      <div class="hint" id="penHint" style="text-align:left;max-width:none">用<b>墨黑</b>画 = 只说构图，颜色仍由系统决定；换<b>彩笔</b> = 这几个颜色成为画面主色调（明暗仍跟着梦的情绪走）。</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button id="bSketchClear">清空重画</button>
+        <button id="bSketchUndo" title="撤销最后一笔">↶ 撤一笔</button>
         <button id="bReSketch" title="已有图时：保持画风不动，只把画面重新排成你画的样子">🖌 按这张草图重排</button>
       </div>
       <div class="sketch-read" id="sketchRead"></div>
@@ -317,19 +320,80 @@ renderStyleChips();
 const sketchEl=document.getElementById('sketch'), sctx=sketchEl.getContext('2d');
 const bSketch=document.getElementById('bSketch'), sketchBar=document.getElementById('sketchBar');
 const bSketchClear=document.getElementById('bSketchClear'), sketchRead=document.getElementById('sketchRead');
-const bReSketch=document.getElementById('bReSketch');
+const bReSketch=document.getElementById('bReSketch'), penBar=document.getElementById('penBar');
+const bSketchUndo=document.getElementById('bSketchUndo');
 // sketchDirty：自上次提交后有没有重画过。没重画就不让草图介入修订，否则纯说话的修订会被旧草图误伤
 let sketchInked=false, sketching=false, sketchDirty=false;
-function clearSketch(){ sctx.fillStyle='#e9e7df'; sctx.fillRect(0,0,sketchEl.width,sketchEl.height); sketchInked=false; sketchDirty=false; sketchRead.textContent=''; }
-sctx.lineCap='round'; sctx.lineJoin='round'; sctx.lineWidth=8; sctx.strokeStyle='#15171f';
+const SK_BG='#e9e7df';
+// 笔迹：边画边记。PNG 仍然照送（视觉模型读布局靠图片，从坐标序列读空间关系差得多）；
+// 这份 JSON 是给存储和重画用的，不是给模型看的。
+let strokes=[], curStroke=null;
+let penHex='#15171f', penWidth=8;
+function sketchJSON(){ return { w:sketchEl.width, h:sketchEl.height, bg:SK_BG, strokes }; }
+function clearSketch(){
+  sctx.fillStyle=SK_BG; sctx.fillRect(0,0,sketchEl.width,sketchEl.height);
+  sketchInked=false; sketchDirty=false; sketchRead.textContent=''; strokes=[]; curStroke=null;
+}
+function redrawSketch(){
+  sctx.fillStyle=SK_BG; sctx.fillRect(0,0,sketchEl.width,sketchEl.height);
+  for(const s of strokes){
+    sctx.strokeStyle=s.c; sctx.lineWidth=s.w; sctx.beginPath();
+    s.p.forEach(([x,y],i)=> i? sctx.lineTo(x,y) : sctx.moveTo(x,y));
+    if(s.p.length===1) sctx.lineTo(s.p[0][0],s.p[0][1]);
+    sctx.stroke();
+  }
+  sctx.strokeStyle=penHex; sctx.lineWidth=penWidth;
+  sketchInked = strokes.length>0;
+}
+sctx.lineCap='round'; sctx.lineJoin='round'; sctx.lineWidth=penWidth; sctx.strokeStyle=penHex;
 clearSketch();
+
+// 画笔：从 /pens 取，前端不复制一份 hex —— 复制就会漂移，漂移后服务端认不出那个颜色，
+// 用户的颜色意见会被静默丢掉（sketchPalette 对未知 hex 就是直接忽略）。
+let PENS=[{hex:'#15171f',name:'',label:'墨黑'},{hex:'#e9e7df',name:'',label:'橡皮'}];
+function renderPens(){
+  penBar.innerHTML='';
+  for(const p of PENS){
+    const b=document.createElement('button');
+    const isEraser = p.hex.toLowerCase()===SK_BG;
+    b.title=p.label+(p.name?'（'+p.name+'）':'（不表达颜色意见）');
+    b.style.cssText=`width:26px;height:26px;padding:0;border-radius:50%;cursor:pointer;`+
+      `background:${p.hex};border:2px solid ${p.hex.toLowerCase()===penHex?'#8b7cf6':'rgba(255,255,255,.35)'};`+
+      (isEraser?'box-shadow:inset 0 0 0 1px #bbb;':'');
+    b.onclick=()=>{ penHex=p.hex.toLowerCase(); sctx.strokeStyle=penHex; renderPens(); };
+    penBar.appendChild(b);
+  }
+  const w=document.createElement('input');
+  w.type='range'; w.min='3'; w.max='28'; w.value=String(penWidth); w.title='笔宽';
+  w.style.cssText='width:88px;margin-left:6px';
+  w.oninput=()=>{ penWidth=Number(w.value); sctx.lineWidth=penWidth; };
+  penBar.appendChild(w);
+}
+renderPens();
+fetch('/pens').then(r=>r.json()).then(d=>{ if(d&&Array.isArray(d.pens)&&d.pens.length){ PENS=d.pens; renderPens(); } }).catch(()=>{});
+
 // 指针事件：鼠标和触摸都吃，将来真要上触摸屏不用重写
-function sketchXY(e){ const r=sketchEl.getBoundingClientRect(); return [(e.clientX-r.left)*sketchEl.width/r.width,(e.clientY-r.top)*sketchEl.height/r.height]; }
-sketchEl.addEventListener('pointerdown',e=>{ sketching=true; sketchEl.setPointerCapture(e.pointerId); const [x,y]=sketchXY(e); sctx.beginPath(); sctx.moveTo(x,y); sctx.lineTo(x,y); sctx.stroke(); sketchInked=true; sketchDirty=true; });
-sketchEl.addEventListener('pointermove',e=>{ if(!sketching) return; const [x,y]=sketchXY(e); sctx.lineTo(x,y); sctx.stroke(); });
-sketchEl.addEventListener('pointerup',()=>{ sketching=false; });
-sketchEl.addEventListener('pointercancel',()=>{ sketching=false; });
+function sketchXY(e){ const r=sketchEl.getBoundingClientRect(); return [Math.round((e.clientX-r.left)*sketchEl.width/r.width),Math.round((e.clientY-r.top)*sketchEl.height/r.height)]; }
+sketchEl.addEventListener('pointerdown',e=>{
+  sketching=true; sketchEl.setPointerCapture(e.pointerId);
+  const [x,y]=sketchXY(e);
+  curStroke={ c:penHex, w:penWidth, p:[[x,y]] }; strokes.push(curStroke);
+  sctx.strokeStyle=penHex; sctx.lineWidth=penWidth;
+  sctx.beginPath(); sctx.moveTo(x,y); sctx.lineTo(x,y); sctx.stroke();
+  sketchInked=true; sketchDirty=true;
+});
+sketchEl.addEventListener('pointermove',e=>{
+  if(!sketching||!curStroke) return;
+  const [x,y]=sketchXY(e);
+  const last=curStroke.p[curStroke.p.length-1];
+  if(Math.hypot(x-last[0],y-last[1])<2) return;   // 抽稀：相邻点距离 <2px 就跳过
+  curStroke.p.push([x,y]);
+  sctx.lineTo(x,y); sctx.stroke();
+});
+sketchEl.addEventListener('pointerup',()=>{ sketching=false; curStroke=null; });
+sketchEl.addEventListener('pointercancel',()=>{ sketching=false; curStroke=null; });
 bSketchClear.addEventListener('click',clearSketch);
+bSketchUndo.addEventListener('click',()=>{ if(!strokes.length) return; strokes.pop(); redrawSketch(); sketchDirty=true; });
 bSketch.addEventListener('click',()=>{ const open=sketchBar.style.display==='none'; sketchBar.style.display=open?'flex':'none'; bSketch.classList.toggle('active',open); });
 // 一句话不说、只改构图，也是一次合法的修订
 bReSketch.addEventListener('click',()=>{
@@ -449,7 +513,7 @@ async function generateDream(){
   bGen.disabled=true; genStatus.textContent = sketch ? '正在抽风格、读你的草图、生成底图…（约 20 秒）' : '正在抽风格、生成底图…（约 20 秒）';
   try{
     const tReq=performance.now();
-    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream, sketch, style:chosenStyle, digest, sid})});
+    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream, sketch, sketchJson:(sketch?sketchJSON():null), style:chosenStyle, digest, sid})});
     const data=await r.json();
     latMark('t_wait', tReq); latFromResourceTiming('/generate');
     if(!r.ok) throw new Error(data.error||'生成失败');
@@ -525,6 +589,7 @@ async function reviseImage(advice, mode){
     const tReq=performance.now();
     const r=await fetch('/revise',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({sid, style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode, sketch, seed:currentSeed,
+        sketchJson:(sketch?sketchJSON():null),
         turnsUsed:nmTurnsUsed, imgRound:nmImgRound, intensity:currentIntensity, shakeTier:tierNow,
         // 解法链的第2、3步：把前面已经做过的改动一起送去，免得重复要求同一件事
         priorEdits:(mode==='resolve'?reviseHistory.map(h=>h.advice).filter(Boolean):[])})});

@@ -129,6 +129,67 @@ export const PALETTE = {
     dark: "Palette: deep, cool gradient layers and darkened mist; the darkness is GRADIENT, never a hard block.",
   },
 };
+// ---------- 彩色画笔：固定几支，不用取色器 ----------
+// 为什么不用取色器：扩散模型对 #4A7C59 这种精确色值反应不可靠，对「deep green」这类
+// 名字反应好得多。固定笔可以在定义时就把名字写好，不必从 hex 反推。
+// 这张表是唯一来源——前端通过 GET /pens 取，不在别处复制一份 hex。
+// name 为空 = 这支笔【不表达颜色意见】（默认黑与橡皮）。
+export const PEN_DEFAULT = "#15171f";
+export const PEN_ERASER = "#e9e7df";
+export const PENS = [
+  { hex: "#15171f", name: "", label: "墨黑" },              // 默认：不表达颜色意见
+  { hex: "#3b6ea5", name: "deep blue", label: "深蓝" },
+  { hex: "#2e9c9c", name: "teal", label: "青绿" },          // 补蓝与绿之间的空档
+  { hex: "#4a7c59", name: "deep green", label: "深松绿" },
+  { hex: "#e8a33d", name: "amber", label: "琥珀" },
+  { hex: "#c25b4e", name: "brick red", label: "砖红" },
+  { hex: "#8c6bb1", name: "muted purple", label: "灰紫" },
+  { hex: "#d9a6b0", name: "dusty pink", label: "藕粉" },
+  { hex: "#e9e7df", name: "", label: "橡皮" },              // 与纸底同色
+];
+const PEN_BY_HEX = new Map(PENS.map(p => [p.hex.toLowerCase(), p]));
+
+// ---------- 从笔迹算调色板（不数像素，直接从 strokes 算）----------
+// 每种颜色的占比 = 该色所有笔画的（长度 × 笔宽）之和 / 全部墨迹之和。
+// 【分母包含黑色】——这是「扔掉占比<5%」那条规则能起作用的前提：
+// 若分母只算彩色，一整张黑图里手滑点的一个绿点会变成 100% green。
+// 黑色只参与分母（它是弃权），不会被列进 palette（它没有名字）。
+// 橡皮不是墨迹，完全不算。
+const PALETTE_MIN_SHARE = 0.05;   // 低于此比例视作手滑，丢弃
+const PALETTE_MAX = 3;            // 最多取三种
+export function sketchPalette(sketchJson) {
+  const strokes = Array.isArray(sketchJson?.strokes) ? sketchJson.strokes : [];
+  const ink = new Map();
+  let total = 0;
+  for (const s of strokes) {
+    const hex = String(s?.c || "").toLowerCase();
+    if (!hex || hex === PEN_ERASER) continue;          // 橡皮不是墨迹
+    const w = Number(s?.w) || 1;
+    const pts = Array.isArray(s?.p) ? s.p : [];
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const dx = (pts[i][0] - pts[i - 1][0]), dy = (pts[i][1] - pts[i - 1][1]);
+      len += Math.hypot(dx, dy);
+    }
+    if (pts.length && len === 0) len = w;               // 单点：按一个笔头算，不当成 0
+    const amount = len * w;
+    if (!(amount > 0)) continue;
+    ink.set(hex, (ink.get(hex) || 0) + amount);
+    total += amount;
+  }
+  if (!total) return { palette: [], hasColour: false };
+  const palette = [...ink.entries()]
+    .filter(([hex]) => (PEN_BY_HEX.get(hex)?.name || "") !== "")   // 无名 = 弃权，不进调色板
+    .map(([hex, amount]) => ({ hex, name: PEN_BY_HEX.get(hex).name, share: amount / total }))
+    .filter(p => p.share >= PALETTE_MIN_SHARE)
+    .sort((a, b) => b.share - a.share)
+    .slice(0, PALETTE_MAX)
+    .map(p => ({ ...p, share: Number(p.share.toFixed(2)) }));
+  // hasColour 以「算出来还剩东西」为准，而不是「画过一笔非黑的」——
+  // 否则手滑一下也会切走整条色相通道。
+  return { palette, hasColour: palette.length > 0 };
+}
+
 // 均匀随机：三个 key 概率各 1/3
 export function drawStyle() {
   const keys = Object.keys(STYLES);
@@ -407,9 +468,35 @@ Strict JSON only: {"scene":"...","tags":["..."],"opener":"..."}`;
 
 // 统一出图 prompt：darkness 连续控制氛围，取代美梦/噩梦两套模板
 // 分层：全局规则 / 风格(怎么画) / 调色板(darkness×style) / 构图(有草图才说) / 场景(梦的内容)
-export function buildScenePrompt(scene, styleText, darkness, layout, styleKey) {
+// ---------- 色相的唯一归属地 ----------
+// 三档规则写死在这里，别处不许再冒出关于颜色的话：
+//   有草图 + 有彩色 → 布局用草图，色相用用户的笔，明暗仍归 darkness
+//   有草图 + 只有黑 → 布局用草图，颜色全归九宫格（现状不变）
+//   没有草图       → 布局不说话，颜色全归九宫格（现状不变）
+// 用户给了色相时，九宫格那句必须【让出色相、只留明暗】——
+// 否则一张图里同时收到两套颜色指令，模型不会报错，只会给一个乱七八糟的中间态。
+// 这就是 geometric×0.8 变纯黑的同一类问题。
+const DARKNESS_ONLY = {
+  warm: "Keep these hues light, luminous and airy.",
+  mild: "Keep these hues muted and slightly cooled, with soft shadows.",
+  dark: "Render these hues DEEP AND LOW-KEY — darkened versions of the same colours, never pure black and never a large flat black mass.",
+};
+function colourBlock(level, styleKey, userPalette) {
+  if (!userPalette || !userPalette.length) {
+    return (PALETTE[styleKey] && PALETTE[styleKey][level]) || "";   // 现状：颜色全归九宫格
+  }
+  const lead = userPalette[0];
+  const rest = userPalette.slice(1);
+  const named = `${lead.name} (${lead.hex})` +
+    (rest.length ? `, supported by ${rest.map(p => `${p.name} (${p.hex})`).join(" and ")}` : "");
+  // 色相来自用户的笔；明暗仍由 darkness 决定 —— 画了薄荷绿的噩梦是【暗的薄荷绿】，
+  // 不是黑的，也不是明亮的。
+  return `Palette: build the image around ${named}. These are the hues chosen by the dreamer — use them as the dominant colours. ${DARKNESS_ONLY[level]}`;
+}
+
+export function buildScenePrompt(scene, styleText, darkness, layout, styleKey, userPalette) {
   const level = darknessLevel(darkness);
-  const palette = (PALETTE[styleKey] && PALETTE[styleKey][level]) || "";
+  const palette = colourBlock(level, styleKey, userPalette);
   // 没草图就什么都不说，让场景自己决定构图——这样草图通道才真正起作用
   const composition = layout
     ? `Composition: arrange the scene like this — ${layout} Follow this spatial arrangement exactly; the style must not override it. Never draw outlines, sketch strokes or a diagram.\n`
@@ -431,6 +518,8 @@ async function describeSketch(sketch) {
   const system = `You are reading a rough hand sketch that a dreamer drew to show the SPATIAL LAYOUT of their dream.
 
 Describe ONLY the arrangement: which simple forms appear, WHERE each sits (upper-left, centre, lower-right, along an edge...), their RELATIVE SIZE (dominant, medium, small), and their SPATIAL RELATIONS (above, below, overlapping, enclosing, connected by a line, pointing toward).
+
+COMPLETELY IGNORE COLOUR. Never name, describe or hint at any colour, hue, shade or brightness you see — not even "dark", "pale" or "colourful". Colour is decided by a separate channel; if you mention it here the image prompt would carry two different colour instructions at once. Describe only shape, position, size and relation.
 
 Never interpret meaning, never name emotions, never guess what the dream is about, and never mention that this is a sketch or drawing. If the canvas is nearly empty or an unreadable scribble, return an empty string.
 
@@ -570,6 +659,10 @@ app.post("/generate", async (req, res) => {
   try {
     const dream = (req.body?.dream || "").trim();
     const sketch = req.body?.sketch || ""; // 可选：用户画的几笔，只用来定构图
+    // 笔迹 JSON：颜色不需要「提取」——用户点了哪支笔，前端当场就精确知道。
+    // 需要模型的只有布局那一项（空间关系确实藏在像素里），所以这里不增加任何 LLM 调用。
+    const sketchJson = req.body?.sketchJson || null;
+    const { palette: userPalette, hasColour } = sketchPalette(sketchJson);
     const digest = req.body?.digest || []; // 可选：前端捎来的画廊摘要，用于「回声」
     if (!dream) return res.status(400).json({ error: "请输入梦境描述" });
 
@@ -594,7 +687,7 @@ app.post("/generate", async (req, res) => {
       interpreted = { scene: built.scene, tags: built.tags, isNightmare: cls.isNightmare };
       opener = built.opener || null;
       const styleText = cls.route.useNightmareStyle ? nightmareStyle(style.text) : style.text;
-      prompt = buildScenePrompt(built.scene, styleText, cls.route.darkness, layout, style.key);
+      prompt = buildScenePrompt(built.scene, styleText, cls.route.darkness, layout, style.key, userPalette);
     } else if (cls.isNightmare) {
       // 老路径（flag off / shadow）：保留原 interpretNightmare
       interpreted = await timed(seg, "t_scene", () => interpretNightmare(dream));
@@ -618,8 +711,16 @@ app.post("/generate", async (req, res) => {
     console.log(
       `风格:${style.key} 噩梦?:${cls.isNightmare}` + (cls.route ? ` darkness:${cls.route.darkness}` : "") +
       ` 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}` +
-      (layout ? ` | 草图构图:${layout.slice(0, 60)}` : "") + (echo ? ` | 回声:${echo.slice(0, 40)}` : "")
+      (layout ? ` | 草图构图:${layout.slice(0, 60)}` : "") + (echo ? ` | 回声:${echo.slice(0, 40)}` : "") +
+      (hasColour ? ` | 用户色相:${userPalette.map(p => p.name + " " + p.share).join("、")}` : "")
     );
+    // 笔迹先只记进日志（不含梦境原文）；等存储层落地了再写进 dreams.sketch_json
+    if (sketchJson) {
+      const nStrokes = (sketchJson.strokes || []).length;
+      const nPts = (sketchJson.strokes || []).reduce((n, s) => n + ((s.p || []).length), 0);
+      console.log(`  笔迹: ${nStrokes} 笔 / ${nPts} 点 / ${sketchJson.w}x${sketchJson.h}` +
+        (hasColour ? ` | 调色板 ${JSON.stringify(userPalette)}` : " | 只有黑，颜色仍归九宫格"));
+    }
 
     // seed：记录下来随图返回并入库——没有 seed 就无法复现，也做不了后续的实体一致性
     const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 2147483647);
@@ -704,6 +805,10 @@ app.post("/tag", async (req, res) => {
 
 // ---------- 埋点：每个梦一条 journey，追加写本地 metrics.jsonl ----------
 // 白名单收字段：只留数字与枚举，梦境文字永远不进指标文件（观众隐私）。查看：node stats.mjs
+// 画笔表的唯一来源：前端取这个渲染色块，不在前端复制一份 hex（复制就会漂移，
+// 漂移之后服务端认不出那个 hex，颜色意见会被静默丢掉）
+app.get("/pens", (_req, res) => res.json({ pens: PENS, default: PEN_DEFAULT, eraser: PEN_ERASER }));
+
 app.post("/metrics", (req, res) => {
   try {
     const b = req.body || {};
@@ -827,13 +932,20 @@ app.post("/revise", async (req, res) => {
     // 分工：语言改内容，绘图改构图 —— 画风两边都不许动
     const seg = {}, tAll = Date.now(); const sid = req.body?.sid || null;   // 仪表
     seg.b_in = bytesOf(image); seg.b_sketch = bytesOf(sketch);
+    const { palette: rvPalette, hasColour: rvHasColour } = sketchPalette(req.body?.sketchJson || null);
     const layout = sketch ? await timed(seg, "t_sketch", () => describeSketch(sketch)) : "";
     const tail = "。保持抽象梦境风格，画面里不要任何文字、不要人脸。";
     let editPrompt;
     if (layout) {
       // 重画了草图 = 他要动空间。此时「保持构图不变」必须让位，但画风照旧。
-      editPrompt = `保持这张图的画风、配色与笔触完全不变，但把画面重新安排成：${layout}`
-        + (advice ? `。同时：${advice}` : "") + tail;
+      // 用了彩笔才改颜色，没用就一个字不动 —— 和三档规则同一条：
+      // 色相的归属只由「用户有没有表达颜色意见」决定，跟新生成还是修订无关。
+      editPrompt = rvHasColour
+        ? `保持这张图的画风与笔触完全不变，但把画面重新安排成：${layout}` +
+          `。同时把主色调换成${rvPalette.map(p => `${p.name}(${p.hex})`).join("、")}——` +
+          `色相按这个来，明暗保持原图的调子不变。`
+        : `保持这张图的画风、配色与笔触完全不变，但把画面重新安排成：${layout}`;
+      editPrompt += (advice ? `。同时：${advice}` : "") + tail;
     } else {
       if (mode === "shake") {
         // 摇一摇：力度就是全部指令，没有 advice。画风必须锁住——摇的是这张画，不是换一张。
