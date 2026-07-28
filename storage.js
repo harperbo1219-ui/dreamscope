@@ -1,0 +1,271 @@
+// ============================================================
+//  存储层 · 步骤 1（建表）
+//
+//  数据库：SQLite，走 Node 内置的 node:sqlite —— 不加任何依赖。
+//          单文件、零运维、备份就是复制一个文件。
+//  图片：  服务端本地磁盘 data/images/<id>.<真实扩展名>
+//          装置本来就跑在本机，本地磁盘最简单，也没有链接过期问题。
+//          以后要上 OSS，只需换掉 writeImage/readImage/removeImage 三个函数。
+//
+//  这一轮【只建表和原语，不接进 /generate】——接线是步骤 3。
+//
+//  ⚠️ 两条不可动摇的设计（不是疏忽，是故意的）：
+//   1. metrics 表【没有 user_id，也没有任何内容字段】。它认不出是谁，
+//      所以删号时不受影响。insertMetric 会主动拒绝越界的列，见 METRICS_FORBIDDEN。
+//   2. 删除是【真删】：整行 DELETE + 磁盘文件 unlink，没有软删标记。
+//      梦是极私密的数据，用户说删就是删。
+// ============================================================
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, readdirSync } from "fs";
+import { dirname, join, basename } from "path";
+import { fileURLToPath } from "url";
+import { sniffImage } from "./imgtype.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const DATA_DIR = process.env.DATA_DIR || join(HERE, "data");
+export const IMAGE_DIR = join(DATA_DIR, "images");
+const DB_PATH = process.env.DB_PATH || join(DATA_DIR, "dreamscope.db");
+
+// ---------- 建表 ----------
+// 全部 IF NOT EXISTS + 补列，所以可以对已有库反复跑，是幂等的。
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id                TEXT PRIMARY KEY,          -- guest_xxxx
+  created_at        INTEGER NOT NULL,
+  is_guest          INTEGER NOT NULL DEFAULT 1,
+  recovery_contact  TEXT                       -- 留空，以后接账号用
+);
+
+-- 删除时整行删掉，不留软删标记
+CREATE TABLE IF NOT EXISTS dreams (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  raw_text      TEXT,        -- 梦境原文（只在这张表里出现）
+  form_json     TEXT,        -- DreamForm 整个
+  scene         TEXT,
+  image_path    TEXT,        -- 指向本地文件（相对 DATA_DIR）
+  seed          INTEGER,
+  style         TEXT,
+  tags          TEXT,
+  embedding     TEXT,        -- 以后 recurrence 用，先留空
+  sketch_json   TEXT,        -- 笔迹：笔画路径 + 颜色 + 粗细
+  layout        TEXT,        -- describeSketch 读出来的构图散文
+  has_colour    INTEGER      -- 0/1，用了彩笔没有
+);
+CREATE INDEX IF NOT EXISTS idx_dreams_user ON dreams(user_id, created_at DESC);
+
+-- ⚠️ 没有 user_id，没有任何内容字段。认不出是谁 = 删号时不用动它。
+CREATE TABLE IF NOT EXISTS metrics (
+  id             TEXT PRIMARY KEY,
+  created_at     INTEGER NOT NULL,
+  valence        REAL,
+  intensity      REAL,
+  darkness       REAL,
+  style          TEXT,
+  seed           INTEGER,
+  outcome        TEXT,
+  revises        INTEGER,
+  rounds         INTEGER,
+  t_extract      INTEGER,
+  t_scene        INTEGER,
+  t_echo         INTEGER,
+  t_image        INTEGER,
+  t_critique     INTEGER,
+  t_redo         INTEGER,
+  t_server_total INTEGER,
+  t_visitor      INTEGER,
+  critique_pass  INTEGER,
+  missing_count  INTEGER,
+  has_colour     INTEGER
+);
+`;
+
+// 已有库补列用：老库没有这些列时逐个 ALTER（SQLite 不支持 IF NOT EXISTS 加列）
+const ADDED_COLUMNS = [
+  ["dreams", "sketch_json", "TEXT"],
+  ["dreams", "layout", "TEXT"],
+  ["dreams", "has_colour", "INTEGER"],
+  ["metrics", "has_colour", "INTEGER"],
+];
+
+// metrics 里【绝对不许出现】的东西。加错列时要在写入那一刻就炸，而不是几个月后被发现。
+export const METRICS_FORBIDDEN = [
+  "user_id", "guest_id", "uid",
+  "raw_text", "dream", "text", "scene", "entities", "setting", "form_json",
+  "tags", "opener", "echo", "layout", "sketch", "sketch_json", "image_path",
+];
+
+let db = null;
+
+export function openDB(path = DB_PATH) {
+  if (db) return db;
+  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(IMAGE_DIR, { recursive: true });
+  db = new DatabaseSync(path);
+  db.exec("PRAGMA journal_mode = WAL");   // 断电不容易毁库
+  db.exec("PRAGMA foreign_keys = ON");
+  // 【必须】SQLite 默认的 DELETE 只把页标成空闲，原文仍然躺在文件里 grep 得到。
+  // 实测：删完之后还能从 .db / .db-wal 里搜到梦境原文。secure_delete 会把释放的页填零。
+  // 梦是极私密的数据，"删了但还在磁盘上"不叫删。
+  db.exec("PRAGMA secure_delete = ON");
+  db.exec(SCHEMA);
+  for (const [table, col, type] of ADDED_COLUMNS) {
+    const has = db.prepare(`SELECT COUNT(*) n FROM pragma_table_info(?) WHERE name = ?`).get(table, col).n;
+    if (!has) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+  }
+  assertMetricsClean();   // 每次开库都自查一遍边界，加错列当场就知道
+  return db;
+}
+export function closeDB() { if (db) { db.close(); db = null; } }
+
+/** 边界自查：metrics 不许有 user_id、不许有任何内容字段 */
+export function assertMetricsClean(d = db) {
+  const cols = d.prepare(`SELECT name FROM pragma_table_info('metrics')`).all().map(r => r.name.toLowerCase());
+  const bad = cols.filter(c => METRICS_FORBIDDEN.includes(c));
+  if (bad.length) throw new Error(`metrics 表混进了不该有的列：${bad.join(", ")}。它必须认不出是谁、也不含梦的内容。`);
+  return cols;
+}
+
+const nowMs = () => Date.now();
+const rid = (prefix) => `${prefix}_${nowMs().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+
+// ---------- users ----------
+/** 第一次见到这个 guest id 就建一行；已存在则原样返回。 */
+export function ensureUser(userId) {
+  if (!userId || typeof userId !== "string") throw new Error("缺少 userId");
+  const d = openDB();
+  const row = d.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+  if (row) return row;
+  d.prepare("INSERT INTO users (id, created_at, is_guest, recovery_contact) VALUES (?, ?, 1, NULL)")
+    .run(userId, nowMs());
+  return d.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+}
+export const getUser = (userId) => openDB().prepare("SELECT * FROM users WHERE id = ?").get(userId) || null;
+
+// ---------- 图片：按真实格式落盘 ----------
+/** 收 base64 或 Buffer，按魔数决定扩展名，返回相对 DATA_DIR 的路径 */
+export function writeImage(dreamId, imageData) {
+  const buf = Buffer.isBuffer(imageData)
+    ? imageData
+    : Buffer.from(String(imageData).startsWith("data:")
+        ? String(imageData).slice(String(imageData).indexOf(",") + 1)
+        : String(imageData), "base64");
+  const { ext } = sniffImage(buf);            // JPEG 就写 .jpg，不一律写 .png
+  const rel = join("images", `${dreamId}.${ext}`);
+  mkdirSync(IMAGE_DIR, { recursive: true });
+  writeFileSync(join(DATA_DIR, rel), buf);
+  return rel;
+}
+export function readImage(relPath) {
+  const abs = join(DATA_DIR, relPath);
+  if (!abs.startsWith(join(DATA_DIR, "images"))) throw new Error("非法图片路径");   // 防目录穿越
+  if (!existsSync(abs)) return null;
+  const buf = readFileSync(abs);
+  return { buf, mime: sniffImage(buf).mime };
+}
+export function removeImage(relPath) {
+  if (!relPath) return false;
+  const abs = join(DATA_DIR, relPath);
+  if (!abs.startsWith(join(DATA_DIR, "images"))) return false;
+  if (!existsSync(abs)) return false;
+  unlinkSync(abs);
+  return true;
+}
+
+// ---------- dreams ----------
+/**
+ * 写入一个梦。image 传 base64/Buffer 就顺手落盘；不传就只写行。
+ * palette 不存 —— 它是从 sketch_json 算出来的，读的时候现算。
+ * has_colour 要存，因为以后要查「用了彩笔的梦是不是更少被重做」。
+ */
+export function insertDream({ userId, rawText, form, scene, image, seed, style, tags,
+                              sketchJson, layout, hasColour, embedding }) {
+  const d = openDB();
+  ensureUser(userId);
+  const id = rid("dream");
+  const imagePath = image ? writeImage(id, image) : null;
+  d.prepare(`INSERT INTO dreams
+    (id, user_id, created_at, raw_text, form_json, scene, image_path, seed, style, tags, embedding, sketch_json, layout, has_colour)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    id, userId, nowMs(),
+    rawText ?? null,
+    form ? JSON.stringify(form) : null,
+    scene ?? null,
+    imagePath,
+    Number.isInteger(seed) ? seed : null,
+    style ?? null,
+    Array.isArray(tags) ? JSON.stringify(tags) : (tags ?? null),
+    embedding ? JSON.stringify(embedding) : null,     // 先留空，以后 recurrence 用
+    sketchJson ? (typeof sketchJson === "string" ? sketchJson : JSON.stringify(sketchJson)) : null,
+    layout ?? null,
+    hasColour == null ? null : (hasColour ? 1 : 0),
+  );
+  return getDream(id);
+}
+export const getDream = (id) => openDB().prepare("SELECT * FROM dreams WHERE id = ?").get(id) || null;
+export const listDreams = (userId, limit = 100) =>
+  openDB().prepare("SELECT * FROM dreams WHERE user_id = ? ORDER BY created_at DESC LIMIT ?").all(userId, limit);
+
+// ---------- 删除：真删，没有软删 ----------
+// secure_delete 负责把释放的页填零，但删掉的内容还可能留在 WAL 里，
+// 所以每次删完都把 WAL 收干净。deleteUser 再补一次 VACUUM 重建文件，
+// 确保「删号之后 grep 不到他的任何一句梦境原文」是真的成立。
+function scrub({ vacuum = false } = {}) {
+  try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch (e) { console.error("WAL 收尾失败:", e.message); }
+  if (vacuum) { try { db.exec("VACUUM"); } catch (e) { console.error("VACUUM 失败:", e.message); } }
+}
+
+/** 删一个梦：整行 DELETE + 磁盘文件 unlink */
+export function deleteDream(id) {
+  const d = openDB();
+  const row = getDream(id);
+  if (!row) return { deleted: 0, files: 0 };
+  const files = removeImage(row.image_path) ? 1 : 0;
+  d.prepare("DELETE FROM dreams WHERE id = ?").run(id);
+  scrub();
+  return { deleted: 1, files };
+}
+/** 删一个用户：他名下所有梦 + 所有图片文件 + users 那行。metrics 一个字节都不动。 */
+export function deleteUser(userId) {
+  const d = openDB();
+  const rows = d.prepare("SELECT id, image_path FROM dreams WHERE user_id = ?").all(userId);
+  let files = 0;
+  for (const r of rows) if (removeImage(r.image_path)) files++;
+  const dreams = d.prepare("DELETE FROM dreams WHERE user_id = ?").run(userId).changes;
+  const users = d.prepare("DELETE FROM users WHERE id = ?").run(userId).changes;
+  scrub({ vacuum: true });   // 删号是彻底的：重建文件，不留残页
+  return { dreams, users, files };
+}
+
+// ---------- metrics ----------
+/** 只收白名单里的数字与枚举。传进来任何内容字段都直接抛，不是静默丢弃。 */
+const METRIC_COLUMNS = ["valence", "intensity", "darkness", "style", "seed", "outcome", "revises", "rounds",
+  "t_extract", "t_scene", "t_echo", "t_image", "t_critique", "t_redo", "t_server_total", "t_visitor",
+  "critique_pass", "missing_count", "has_colour"];
+export function insertMetric(row = {}) {
+  const offending = Object.keys(row).filter(k => METRICS_FORBIDDEN.includes(k.toLowerCase()));
+  if (offending.length) throw new Error(`metrics 不接受这些字段：${offending.join(", ")}（它不认识用户，也不记梦的内容）`);
+  const d = openDB();
+  const id = rid("m");
+  const vals = METRIC_COLUMNS.map(c => {
+    const v = row[c];
+    if (v == null) return null;
+    if (c === "style" || c === "outcome") return String(v).slice(0, 24);
+    if (typeof v === "boolean") return v ? 1 : 0;
+    return Number.isFinite(Number(v)) ? Number(v) : null;
+  });
+  d.prepare(`INSERT INTO metrics (id, created_at, ${METRIC_COLUMNS.join(", ")})
+             VALUES (?, ?, ${METRIC_COLUMNS.map(() => "?").join(", ")})`).run(id, nowMs(), ...vals);
+  return id;
+}
+
+// ---------- 孤儿文件（步骤 5 会用到，这里先提供原语）----------
+/** 磁盘上有、但没有任何 dreams 行指向它的图片 */
+export function findOrphanImages() {
+  const d = openDB();
+  const referenced = new Set(d.prepare("SELECT image_path FROM dreams WHERE image_path IS NOT NULL")
+    .all().map(r => basename(r.image_path)));
+  if (!existsSync(IMAGE_DIR)) return [];
+  return readdirSync(IMAGE_DIR).filter(f => !referenced.has(f));
+}

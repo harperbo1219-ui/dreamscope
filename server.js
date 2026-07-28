@@ -3,6 +3,9 @@ import { appendFileSync } from "fs";
 import { Readable } from "stream";
 import OpenAI from "openai";
 import { initDreamForm, extractDream, routeDream } from "./dream-form.js";
+// 图片格式嗅探独立成模块：storage.js 也要用，放这里会循环依赖
+import { sniffImage, dataURL } from "./imgtype.js";
+export { sniffImage, dataURL };   // 转出去，测试与既有引用不受影响
 import { WebSocketServer } from "ws";
 import { fetch as undiciFetch, setGlobalDispatcher, ProxyAgent } from "undici";
 
@@ -733,10 +736,10 @@ app.post("/generate", async (req, res) => {
     let reflection = null;
     if ((process.env.REFLECT || "on") !== "off") {
       seg.b_critique = Math.round(b64.length * 0.75);   // 送去自检的图有多大——这条链路最重的一次上传
-      reflection = await timed(seg, "t_critique", () => critiqueImage(`data:image/png;base64,${b64}`, interpreted.scene, cls.isNightmare, cls.form ? cls.form.entities : null));
+      reflection = await timed(seg, "t_critique", () => critiqueImage(dataURL(b64), interpreted.scene, cls.isNightmare, cls.form ? cls.form.entities : null));
       if (!reflection.pass && reflection.fix) {
         console.log(`自检打回: ${reflection.problem} → 重画一次` + (reflection.missing.length ? ` | 缺失:${reflection.missing.join("、")}` : ""));
-        try { b64 = await timed(seg, "t_redo", () => redoOnce(`data:image/png;base64,${b64}`, reflection.fix, seed)); reflection.redone = true; }
+        try { b64 = await timed(seg, "t_redo", () => redoOnce(dataURL(b64), reflection.fix, seed)); reflection.redone = true; }
         catch (e) { console.error("重画失败，保留原图:", e.message); reflection.redone = false; }
       } else {
         console.log("自检: 通过" + (reflection.missing.length ? ` | 缺失(仅记录):${reflection.missing.join("、")}` : ""));
@@ -769,7 +772,7 @@ app.post("/generate", async (req, res) => {
       setting: cls.form ? cls.form.setting : null,     // 回声的稳定锚点，随图入库
       reflection, // 自检结果也亮给用户：机器的反思本身是内容
       echo, // 与画廊旧梦的意象呼应（可能为空）
-      image: `data:image/png;base64,${b64}`,
+      image: dataURL(b64),
     });
   } catch (err) {
     console.error("生成失败:", err.message);
@@ -976,7 +979,7 @@ app.post("/revise", async (req, res) => {
     console.log(`编辑(${mode || "revise"}): ${String(advice || "(只改构图)").slice(0, 30)}` +
       (mode === "resolve" ? ` | 暖化:${resolveTier}(w=${warmth.toFixed(2)} 轮=${turnsUsed} 图=${imgRound} i=${intensity})` : "") +
       (layout ? ` | 新构图:${layout.slice(0, 40)}` : ""));
-    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout, seed, seg,
+    res.json({ image: dataURL(b64), scene: editPrompt, layout, seed, seg,
       resolveTier: mode === "resolve" ? resolveTier : null,
       resolveWarmth: mode === "resolve" ? Number(warmth.toFixed(2)) : null });
   } catch (err) {

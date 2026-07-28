@@ -777,6 +777,25 @@ function stemTag(s){ s=String(s).toLowerCase().trim(); if(s.length>3&&s.endsWith
 function cleanTags(tags){ return [...new Set((tags||[]).map(stemTag).filter(t=>t&&!TAG_STOP.has(t)))]; }
 // 一次性迁移：清洗已存旧标签
 (function(){ let dirty=false; gallery.forEach(g=>{ if(g.tags){ const c=cleanTags(g.tags); if(c.join('|')!==g.tags.join('|')){ g.tags=c; dirty=true; } } }); if(dirty){ try{ localStorage.setItem(GAL_KEY, JSON.stringify(gallery)); }catch(_){} } })();
+
+// ---------- data URL 的 MIME 按【实际字节】纠正，不信我们自己贴的标签 ----------
+// 供应商返回的一直是 JPEG，而旧代码一律贴 data:image/png。浏览器会自己嗅探所以显示一直正常，
+// 但存储层按扩展名分派就会踩到。base64 的头几个字符就能认出格式，不用解码整张图。
+const B64_MAGIC=[['iVBORw0KGgo','image/png'],['/9j/','image/jpeg'],['R0lGOD','image/gif'],['UklGR','image/webp']];
+function fixDataURL(u){
+  if(typeof u!=='string' || !u.startsWith('data:')) return u;
+  const i=u.indexOf(','); if(i<0) return u;
+  const b64=u.slice(i+1);
+  for(const [pre,mime] of B64_MAGIC) if(b64.startsWith(pre)) return `data:${mime};base64,${b64}`;
+  return u;   // 认不出就别乱改
+}
+// 一次性迁移：把画廊里所有旧图的标签改对（图本身一个字节都不动）
+(function(){ let dirty=false;
+  for(const g of gallery) for(const k of ['img','thumb','sketch','morphFrom']){
+    if(typeof g[k]==='string'){ const f=fixDataURL(g[k]); if(f!==g[k]){ g[k]=f; dirty=true; } }
+  }
+  if(dirty){ try{ localStorage.setItem(GAL_KEY, JSON.stringify(gallery)); console.log('已修正画廊里旧图的 MIME 标签'); }catch(_){} }
+})();
 const galEl=document.getElementById('gallery');
 const galHead=document.getElementById('galHead');
 const esc=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
@@ -879,13 +898,13 @@ async function saveCurrent(){
     // 噩梦流程：先放入噩梦原貌（作为系列里更早的一帧），再放解法图——画廊里叠成「从噩梦到解法」
     const nmThumb = (nmSnap && !nmMode) ? nmSnap : null;   // 蜕变首帧：留给解法卡片，可随时重放
     if(nmThumb){
-      gallery.unshift({ dream:((originalDream||'')+'（噩梦原貌）').trim(), img:nmThumb, t:Date.now()-1000, tags:(currentTags||[]).slice(), series:currentSeries, scene:'', style:currentStyle||null, nightmare:true });
+      gallery.unshift({ dream:((originalDream||'')+'（噩梦原貌）').trim(), img:fixDataURL(nmThumb), t:Date.now()-1000, tags:(currentTags||[]).slice(), series:currentSeries, scene:'', style:currentStyle||null, nightmare:true });
       nmSnap=null;
     }
     // 存快照的原梦，不存输入框——语音覆盖式输入下，框里此刻可能是最后一句修订意见
     // morphFrom：解法卡片带上噩梦帧 -> 点开可重放「噩梦→解法」蜕变（存两帧=记录整段变化，省 localStorage）
-    gallery.unshift({ dream:(originalDream||dreamEl.value||'').trim(), img, t:Date.now(), tags:(currentTags||[]).slice(), series:currentSeries, scene:currentScene||'', style:currentStyle||null,
-      revisions:reviseHistory.slice(), sketch:sketchSnap||null, layout:currentLayout||null, echo:currentEcho||null, morphFrom:nmThumb, seed:currentSeed, setting:currentSetting||'', entities:(currentEntities||[]).map(e=>({name:e.name,kind:e.kind})) });
+    gallery.unshift({ dream:(originalDream||dreamEl.value||'').trim(), img:fixDataURL(img), t:Date.now(), tags:(currentTags||[]).slice(), series:currentSeries, scene:currentScene||'', style:currentStyle||null,
+      revisions:reviseHistory.slice(), sketch:(sketchSnap?fixDataURL(sketchSnap):null), layout:currentLayout||null, echo:currentEcho||null, morphFrom:(nmThumb?fixDataURL(nmThumb):null), seed:currentSeed, setting:currentSetting||'', entities:(currentEntities||[]).map(e=>({name:e.name,kind:e.kind})) });
     if(gallery.length>30) gallery=gallery.slice(0,30);
     persistGallery(); renderGallery();
     if(approving){ hideOffer(); closeJourney('approved'); }

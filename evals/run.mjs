@@ -42,8 +42,13 @@ for (const d of DREAMS) {
     rows.push({ id: d.id, group: d.group, style: d.style, error: String(g.error || "HTTP " + r.status) });
     continue;
   }
-  const shot = join(SHOTS, `${runName}-${d.id}.png`);
-  writeFileSync(shot, Buffer.from(g.image.split(",")[1], "base64"));
+  // 按实际字节定扩展名：供应商返回的是 JPEG，早期版本一律贴 .png，
+  // 存储层按扩展名分派就会踩到。这里只看 base64 的头几个字符。
+  const b64 = g.image.split(",")[1];
+  const ext = b64.startsWith("iVBORw0KGgo") ? "png" : b64.startsWith("R0lGOD") ? "gif"
+            : b64.startsWith("UklGR") ? "webp" : "jpg";
+  const shot = join(SHOTS, `${runName}-${d.id}.${ext}`);
+  writeFileSync(shot, Buffer.from(b64, "base64"));
   const row = {
     id: d.id, group: d.group, style: d.style, sketch: d.sketch || null,
     valence: g.valence, intensity: g.intensity,
@@ -53,7 +58,7 @@ for (const d of DREAMS) {
     critique: g.reflection ? (g.reflection.redone ? "redone" : (g.reflection.pass ? "pass" : "kept")) : null,
     critiqueMissing: g.reflection?.missing || [],
     language: g.language, tags: g.tags || [], layout: g.layout || "",
-    seconds: Math.round((Date.now() - t0) / 1000), shot: `shots/${runName}-${d.id}.png`,
+    seconds: Math.round((Date.now() - t0) / 1000), shot: `shots/${runName}-${d.id}.${ext}`,
   };
   rows.push(row);
   console.log(`${d.id} ${d.group.padEnd(3)} ${d.style.padEnd(10)} v=${String(row.valence).padStart(5)} i=${String(row.intensity).padStart(4)} dark=${String(row.darkness).padStart(4)} nm=${String(row.useNightmareStyle).padEnd(5)} chat=${String(row.offerChatGuide).padEnd(5)} crit=${String(row.critique).padEnd(6)} ${row.seconds}s`);
