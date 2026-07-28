@@ -261,9 +261,11 @@ bAnim.addEventListener('click', async()=>{
   if(journey) journey.anim=true;
   clearInterval(morphTimer); morphBox.style.display='none'; dreamVideo.style.display='block';   // 从蜕变手里接回第三格
   bAnim.disabled=true; videoPanel.style.display='flex';
+  const tAnim=performance.now(); const animSid=latStart('animate');   // 分钟级，单独一路
   videoCap.textContent='动画生成中…（约 1-3 分钟，好了会自动循环播放）';
   try{
     const vimg=await downscale(lastBaseImageURL,1024);   // 视频参考图缩到1024：上传快，也避开体积上限
+    latSet('b_video_upload', Math.round(vimg.length*0.75)); latMark('t_downscale');
     const r=await fetch('/animate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:vimg, entities:currentEntities})});
     const d=await r.json(); if(!r.ok) throw new Error(d.error||'提交失败');
     const elems = (d.elements&&d.elements.length) ? '将让这些动起来：'+d.elements.join('；')+' · ' : '';
@@ -284,6 +286,7 @@ bAnim.addEventListener('click', async()=>{
           dreamVideo.src=proxied; dreamVideo.play().catch(()=>{});
           // 视频一开始播就喂进万花筒（stageK）——frame() 每帧自动重传当前帧，万花筒随之流动
           dreamVideo.addEventListener('playing',()=>stageK.setVideo(dreamVideo), {once:true});
+          lat={sid:animSid,kind:'animate',t0:tAnim,seg:{}}; latMark('t_animate_total'); latEnd({ ok:true });
           videoCap.textContent='梦境动画 · 万花筒里已在流动（原视频见此格，右侧圆盘可转）'; bAnim.disabled=false; }
         else if(s.status==='failed'){ throw new Error(s.error||'生成失败'); }
         else tick();   // 仍在生成：刷新已等时长，让它看起来是活的
@@ -330,6 +333,36 @@ bReSketch.addEventListener('click',()=>{
 });
 
 // ----- 埋点：每个梦一条 journey，收藏或放弃时落盘 —— 没有基线数据，后面的改进都无法证明 -----
+// ----- 延迟仪表：测的是观众的时钟，不是服务端的时钟 -----
+// 服务端只看得见自己那段；观众还等着上传、下载、图片解码、万花筒展开。
+// 每次交互生成一个 sid 随请求上送，两边的片段用它对得上；只记数字，绝不记梦境文字。
+let lat=null, latLog=[];
+const newSid=()=>'s'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+function latStart(kind){ lat={ sid:newSid(), kind, t0:performance.now(), seg:{} }; return lat.sid; }
+function latMark(name, fromT){ if(lat) lat.seg[name]=Math.round(performance.now()-(fromT??lat.t0)); }
+function latSet(name, v){ if(lat && Number.isFinite(v)) lat.seg[name]=Math.round(v); }
+// 用 Resource Timing 把「等」拆开：requestStart→responseStart 是上传+服务端，
+// responseStart→responseEnd 是把带 base64 图的 JSON 拉回来的时间。fetch 本身看不见这条缝。
+function latFromResourceTiming(path){
+  try{
+    const e=performance.getEntriesByType('resource').filter(x=>x.name.includes(path)).pop();
+    if(!e) return;
+    latSet('t_upload_server', e.responseStart-e.requestStart);
+    latSet('t_body_download', e.responseEnd-e.responseStart);
+    latSet('b_wire', e.transferSize||e.encodedBodySize||0);
+  }catch(_){}
+}
+function latEnd(extra={}){
+  if(!lat) return null;
+  const row={ sid:lat.sid, kind:lat.kind, ...lat.seg, ...extra };
+  latLog.push(row);
+  // 前端那段一并 POST 到 /metrics（只走 t_/b_ 白名单，服务端会镜像进 latency.jsonl）
+  const numeric={}; for(const [k,v] of Object.entries(lat.seg)) if(/^[tb]_/.test(k)&&Number.isFinite(v)) numeric[k]=v;
+  try{ fetch('/metrics',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ sid:lat.sid, lat_kind:lat.kind, lat:numeric, style:currentStyle||'', outcome:'latency', seconds:0 })}); }catch(_){}
+  const done=lat; lat=null; return done.seg;
+}
+
 // 只记数字与枚举（轮数/次数/时长/结局），绝不记梦境文字本身
 let journey=null;
 function closeJourney(outcome){
@@ -369,17 +402,21 @@ async function nmSend(text){
   // 成本控制：只在图【变过】的那一轮附图（第一次开口、以及每次 img2img 出新图之后）。
   // 中间的纯对话轮不传，靠上一轮拿回来的 imageNote 记住它看过什么。
   const imgChanged = !!lastBaseImageURL && lastBaseImageURL!==nmSeenImg;
+  const sid=latStart(imgChanged?'chat_img':'chat_text');   // 送图轮和纯文字轮分开记
   const shot = imgChanged ? await downscale(lastBaseImageURL,512) : '';
+  latSet('b_chat_upload', shot ? Math.round(shot.length*0.75) : 0);
+  latMark('t_downscale');   // 缩图本身也占观众的时间
   try{
     // 45秒超时保护:接力方偶尔挂起,不设超时按钮会永久卡死
     const r=await fetch('/nightmare-chat',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({dream:nmDream, history:nmHistory, finalRound:nmRounds>=5, echo:currentEcho, language:currentLang, entities:currentEntities,
-        image:shot, imageNote:nmImageNote}),
+        image:shot, imageNote:nmImageNote, sid}),
       signal:AbortSignal.timeout(45000)});
     const d=await r.json(); if(!r.ok) throw new Error(d.error||'对话失败');
     if(imgChanged) nmSeenImg=lastBaseImageURL;          // 看过了，下一轮别再传
     if(d.imageNote) nmImageNote=d.imageNote;            // 换成新图的笔记
     nmAdd('assistant',d.reply); nmHistory.push({role:'assistant',content:d.reply});
+    latMark('t_turn'); latEnd({ saw_image:imgChanged, round:nmRounds });   // 用户发出 → 回复显示
     if(journey){ journey.rounds=nmRounds; if(d.resolved) journey.via = nmRounds>=5 ? 'proposal' : 'user'; }
     if(d.resolved && d.editInstruction){
       exitNightmare();
@@ -398,12 +435,16 @@ async function generateDream(){
   if(continuing && lastBaseImageURL){ reviseImage(dream, 'continue'); return; }   // 继续模式：生成=在旧图上编辑
   closeJourney('abandoned');   // 开新梦 = 上一个未收藏的旅程到此为止
   hideOffer();
+  const sid=latStart('generate');            // 观众的时钟从这里开始走
   const sketch = sketchInked ? sketchEl.toDataURL('image/png') : '';   // 画了才送，没画就当没这回事
+  latSet('b_sketch_upload', sketch ? Math.round(sketch.length*0.75) : 0);
   const digest = memoryDigest();   // 画廊摘要（只带文字/标签/日期，不带图），供服务端找「回声」
   bGen.disabled=true; genStatus.textContent = sketch ? '正在抽风格、读你的草图、生成底图…（约 20 秒）' : '正在抽风格、生成底图…（约 20 秒）';
   try{
-    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream, sketch, style:chosenStyle, digest})});
+    const tReq=performance.now();
+    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream, sketch, style:chosenStyle, digest, sid})});
     const data=await r.json();
+    latMark('t_wait', tReq); latFromResourceTiming('/generate');
     if(!r.ok) throw new Error(data.error||'生成失败');
     // 把机器读到的构图亮出来：读错了你才知道要改哪笔
     sketchRead.textContent = data.layout ? '机器把你的草图读成：'+data.layout : (sketch ? '（草图没读出明确构图，这次按文字生成）' : '');
@@ -421,10 +462,18 @@ async function generateDream(){
       reflect: data.reflection ? (data.reflection.redone?'redo':(data.reflection.pass?'pass':'kept')) : null };
     currentStyle=data.style; currentScene=data.scene||''; currentTags=data.tags||[]; reviseCount=0;
     currentSeries=newSeriesId(); continuing=false;   // 全新生成 = 开一个新系列
+    latSet('b_img_download', Math.round((data.image||'').length*0.75));
+    const tDec=performance.now();
     const img=new Image();
     img.onload=async()=>{
+      latMark('t_img_download', tDec);   // data: URL，所以这段是纯解码+上屏，不含网络
       stageS.setImage(img);          // 只在左边显示原图
       stageK.setImage(BLANK_TEX);    // 右边万花筒先清空，等批准
+      latMark('t_visitor');          // ← 唯一真正重要的数字：图完整出现在墙上
+      // 摇一摇触发的这次，另记「摇动到达浏览器 → 图上墙」
+      if(window.__shakeAt){ latSet('t_visitor_shake', performance.now()-window.__shakeAt); window.__shakeAt=null; }
+      latEnd({ style:data.style, nightmare:!!data.offerChatGuide, sketch:!!sketch,
+               t_server_total:data.seg?.t_server_total ?? null });
       if(data.offerChatGuide){   // 唯一的门，由服务端 routeDream 决定；不再看 opener 是否为空
         nmSnap=await downscale(data.image,512);   // 留底：批准解法图时和它一起入库成系列
         offerNightmare(data.opener,img);          // 噩梦：如实展示 + 提供对话入口（点了才进）
@@ -453,15 +502,20 @@ async function reviseImage(advice, mode){
   }
   const sketch = (sketchInked && sketchDirty) ? sketchEl.toDataURL('image/png') : '';  // 只有重画过，绘图才介入
   bGen.disabled=true;
+  const sid=latStart(mode==='resolve'?'resolve':(mode==='continue'?'continue':'revise'));   // 观众的时钟
+  latSet('b_in_upload', Math.round((lastBaseImageURL||'').length*0.75));
+  latSet('b_sketch_upload', sketch ? Math.round(sketch.length*0.75) : 0);
   genStatus.textContent = (mode==='continue') ? '正在延续这个梦…（约 20 秒）'
     : (sketch ? '正在按你画的新构图重排…（约 20 秒）' : '正在按你的意见修订…（约 20 秒）');
   try{
+    const tReq=performance.now();
     const r=await fetch('/revise',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode, sketch, seed:currentSeed,
+      body:JSON.stringify({sid, style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode, sketch, seed:currentSeed,
         turnsUsed:nmTurnsUsed, imgRound:nmImgRound, intensity:currentIntensity,
         // 解法链的第2、3步：把前面已经做过的改动一起送去，免得重复要求同一件事
         priorEdits:(mode==='resolve'?reviseHistory.map(h=>h.advice).filter(Boolean):[])})});
     const data=await r.json();
+    latMark('t_wait', tReq); latFromResourceTiming('/revise');
     if(!r.ok) throw new Error(data.error||'处理失败');
     // act → 观察：把「改之前」和「改之后」都缩成 512 送去核查（原尺寸两张太重，
     // 而服务端没有图像库缩不了图，只有浏览器有 canvas）。只记录，不等结果、不看结果。
@@ -480,9 +534,14 @@ async function reviseImage(advice, mode){
     if(data.layout) currentLayout=data.layout;
     if(data.seed!=null) currentSeed=data.seed;
     if(sketch) sketchSnap=await downscale(sketch,128);
+    latSet('b_img_download', Math.round((data.image||'').length*0.75));
+    const tDec=performance.now();
     const img=new Image();
     img.onload=()=>{
+      latMark('t_img_download', tDec);
       stageS.setImage(img); stageK.setImage(BLANK_TEX); pendingApproveImg=img;
+      latMark('t_visitor');   // ← 点击 → 新图上墙
+      latEnd({ mode:mode||'revise', t_server_total:data.seg?.t_server_total ?? null });
       currentScene=data.scene||currentScene; currentTags=data.tags||currentTags;
       if(mode==='continue'){ continuing=false; genStatus.textContent='✦ 梦的延续已生成 — 满意点「💾 收藏」存为同系列，或再说改进';
         journey={ t0:Date.now(), style:currentStyle, nightmare:false, sketch:false, rounds:0, revises:0, via:null, anim:false, morph:false, reflect:null, continued:true }; }
@@ -574,6 +633,7 @@ function connectSensors(){
   s.onmessage = (e)=>{
     const m = (e.data||'').toString().trim();
     if(m === 'SHAKE'){
+      window.__shakeAt = performance.now();   // 仪表：摇动到达浏览器的时刻（ESP→服务端那一跳要硬件才测得到）
       if(recording){ pendingGenerate=true; bMic.click(); }   // 录音中：抖动 = 结束说话并自动生成
       else if(!bGen.disabled){ generateDream(); }            // 空闲：抖动 = 重新生成；生成中(disabled)忽略
     } else if(m.startsWith('ROT:')){
@@ -707,7 +767,11 @@ function persistGallery(){
 async function saveCurrent(){
   if(!lastBaseImageURL){ genStatus.textContent='先生成或载入一张底图，再收藏'; return; }
   const approving = !!pendingApproveImg;
-  if(approving){ stageK.setImage(pendingApproveImg); pendingApproveImg=null; reviseCount=0; continuing=false; shareImg(lastBaseImageURL); }  // 批准 -> 万花筒展开 + 同步圆屏
+  if(approving){
+    const tM=performance.now(); latStart('morph');
+    stageK.setImage(pendingApproveImg); pendingApproveImg=null; reviseCount=0; continuing=false; shareImg(lastBaseImageURL);
+    latMark('t_morph', tM); latEnd();     // 批准 → 万花筒展开（右格从空白到有画面）
+  }
   try{
     const img=await downscale(lastBaseImageURL, 512);
     if(!currentSeries) currentSeries=newSeriesId();

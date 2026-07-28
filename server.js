@@ -17,6 +17,24 @@ if (proxyUrl) {
   console.log("已启用代理:", proxyUrl);
 }
 
+// ---------- 延迟测量（纯仪表：只计时、只记录，不改任何判定与顺序）----------
+// 服务端只看得见自己那段；前端把它那段用同一个 sessionId 送来，两边才加得起来。
+// 通道很重要：直连和走代理差两个数量级，不标通道的数字全是噪声。
+const CHANNEL = process.env.LAT_CHANNEL || (process.env.https_proxy || process.env.HTTPS_PROXY ? "proxy" : "direct");
+const bytesOf = (s) => (typeof s === "string" && s ? Math.round((s.length - (s.indexOf(",") + 1)) * 0.75) : 0);
+// 把一次 await 包起来计时。返回值原样透传，异常原样抛出——不改变任何行为。
+async function timed(seg, name, fn) {
+  const t = Date.now();
+  try { return await fn(); } finally { seg[name] = Date.now() - t; }
+}
+function logLatency(kind, sid, seg, extra = {}) {
+  try {
+    appendFileSync("latency.jsonl", JSON.stringify({
+      at: new Date().toISOString(), side: "server", kind, sid: sid || null, channel: CHANNEL, ...seg, ...extra,
+    }) + "\n");
+  } catch (e) { console.error("latency 写入失败:", e.message); }
+}
+
 // ---------- OpenAI ----------
 const apiKey = process.env.OPENAI_API_KEY;
 if (!apiKey) {
@@ -542,26 +560,29 @@ app.post("/generate", async (req, res) => {
     const style = (typeof want === "string" && Object.prototype.hasOwnProperty.call(STYLES, want))
       ? { key: want, text: STYLES[want] }
       : drawStyle();
+    const seg = {}, tAll = Date.now();          // 仪表：只记时间，不改顺序
+    const sid = req.body?.sid || null;
+    seg.b_sketch = bytesOf(sketch);
     // 步骤1 判定/提取（与草图解读并发）；下游只读 cls.isNightmare。模式见 step1Classify。
     const [cls, layout] = await Promise.all([
-      step1Classify(dream, digest.length),
-      sketch ? describeSketch(sketch) : Promise.resolve(""),
+      timed(seg, "t_extract", () => step1Classify(dream, digest.length)),
+      timed(seg, "t_sketch", () => sketch ? describeSketch(sketch) : Promise.resolve("")),
     ]);
     let interpreted, prompt, opener = null;
     if (cls.form) {
       // 新路径（DREAM_EXTRACT=on）：合并版 buildScene 吃 DreamForm，darkness 连续控暗
-      const built = await buildScene(cls.form, cls.route, dream);
+      const built = await timed(seg, "t_scene", () => buildScene(cls.form, cls.route, dream));
       interpreted = { scene: built.scene, tags: built.tags, isNightmare: cls.isNightmare };
       opener = built.opener || null;
       const styleText = cls.route.useNightmareStyle ? nightmareStyle(style.text) : style.text;
       prompt = buildScenePrompt(built.scene, styleText, cls.route.darkness, layout, style.key);
     } else if (cls.isNightmare) {
       // 老路径（flag off / shadow）：保留原 interpretNightmare
-      interpreted = await interpretNightmare(dream);
+      interpreted = await timed(seg, "t_scene", () => interpretNightmare(dream));
       opener = interpreted.opener;
       prompt = buildNightmarePrompt(interpreted.scene, nightmareStyle(style.text), layout);
     } else {
-      interpreted = await interpretDream(dream);
+      interpreted = await timed(seg, "t_scene", () => interpretDream(dream));
       prompt = buildPrompt(interpreted.scene, style.text, layout);
     }
     // 门：是否提供对话入口，由 routeDream 决定（老路径无 route 时退回 isNightmare）。
@@ -574,7 +595,7 @@ app.post("/generate", async (req, res) => {
     }
 
     // 回声：与出图并发，找画廊里的意象呼应（找不到就是空串）
-    const echo = await recallEcho(dream, cls.form || { setting: "", entities: [] }, digest);
+    const echo = await timed(seg, "t_echo", () => recallEcho(dream, cls.form || { setting: "", entities: [] }, digest));
     console.log(
       `风格:${style.key} 噩梦?:${cls.isNightmare}` + (cls.route ? ` darkness:${cls.route.darkness}` : "") +
       ` 原梦:${dream.slice(0, 30)} → 场景:${interpreted.scene.slice(0, 60)}` +
@@ -585,25 +606,32 @@ app.post("/generate", async (req, res) => {
     const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 2147483647);
     const params = { model: MODEL, prompt, size: process.env.IMAGE_SIZE || "1024x1024", n: 1, seed };
     if (!MODEL.startsWith("gpt-image")) params.response_format = "b64_json"; // StepFun 等需显式要 b64
-    const result = await imageClient.images.generate(params);
+    const result = await timed(seg, "t_image", () => imageClient.images.generate(params));
     let b64 = result.data[0].b64_json;
 
     // Reflection：回头看一眼。打回则重画一次（硬上限1，防循环）；重画失败就用原图，绝不空手而归
     let reflection = null;
     if ((process.env.REFLECT || "on") !== "off") {
-      reflection = await critiqueImage(`data:image/png;base64,${b64}`, interpreted.scene, cls.isNightmare, cls.form ? cls.form.entities : null);
+      seg.b_critique = Math.round(b64.length * 0.75);   // 送去自检的图有多大——这条链路最重的一次上传
+      reflection = await timed(seg, "t_critique", () => critiqueImage(`data:image/png;base64,${b64}`, interpreted.scene, cls.isNightmare, cls.form ? cls.form.entities : null));
       if (!reflection.pass && reflection.fix) {
         console.log(`自检打回: ${reflection.problem} → 重画一次` + (reflection.missing.length ? ` | 缺失:${reflection.missing.join("、")}` : ""));
-        try { b64 = await redoOnce(`data:image/png;base64,${b64}`, reflection.fix, seed); reflection.redone = true; }
+        try { b64 = await timed(seg, "t_redo", () => redoOnce(`data:image/png;base64,${b64}`, reflection.fix, seed)); reflection.redone = true; }
         catch (e) { console.error("重画失败，保留原图:", e.message); reflection.redone = false; }
       } else {
         console.log("自检: 通过" + (reflection.missing.length ? ` | 缺失(仅记录):${reflection.missing.join("、")}` : ""));
       }
     }
 
+    seg.t_server_total = Date.now() - tAll;
+    seg.b_img = Math.round(b64.length * 0.75);
+    logLatency("generate", sid, seg, { style: style.key, nightmare: cls.isNightmare, sketch: !!sketch, redone: !!reflection?.redone });
+    console.log(`⏱ generate ${seg.t_server_total}ms = 提取${seg.t_extract} 场景${seg.t_scene} 回声${seg.t_echo} 出图${seg.t_image} 自检${seg.t_critique || 0}${seg.t_redo ? " 重画" + seg.t_redo : ""} | 图${Math.round(seg.b_img / 1024)}KB [${CHANNEL}]`);
+
     // 返回 base64 data URL：同源，后续可直接喂给 canvas / WebGL 不会触发跨域污染
     res.json({
       style: style.key,
+      seg,    // 服务端自己那段的分解，随图回前端；前端连同它自己那段一起存
       isNightmare: cls.isNightmare,
       offerChatGuide, // 唯一的门：前端据此决定要不要显示「想聊聊吗」入口
       opener, // 门为真时：对话的第一句（门为假时为 null）
@@ -676,7 +704,20 @@ app.post("/metrics", (req, res) => {
       useNightmareStyle: typeof b.useNightmareStyle === "boolean" ? b.useNightmareStyle : null,
       outcome: String(b.outcome || "").slice(0, 12),
       seconds: Number(b.seconds) || 0,
+      // 前端那段的时间片段：只收数字，key 只允许 t_/b_ 开头 —— 依旧不可能夹带梦境原文
+      sid: b.sid ? String(b.sid).slice(0, 32) : null,
     };
+    const lat = {};
+    if (b.lat && typeof b.lat === "object") {
+      for (const [k, v] of Object.entries(b.lat)) {
+        if (/^[tb]_[a-z_0-9]{1,24}$/.test(k) && Number.isFinite(v)) lat[k] = Math.round(v);
+      }
+    }
+    if (Object.keys(lat).length) {
+      row.lat = lat;
+      logLatency(String(b.lat_kind || "client").slice(0, 16), row.sid, lat,
+        { side_note: "browser", style: row.style, nightmare: row.nightmare, sketch: row.sketch });
+    }
     appendFileSync("metrics.jsonl", JSON.stringify(row) + "\n");
     res.json({ ok: true });
   } catch (err) {
@@ -734,6 +775,8 @@ app.post("/nightmare-chat", async (req, res) => {
       model: "gpt-4o-mini", messages, response_format: { type: "json_object" }, temperature: 0.7,
     });
     const out = JSON.parse(r.choices[0].message.content);
+    logLatency("chat", req.body?.sid || null, { t_llm: Date.now() - t0, b_img: bytesOf(image) },
+      { saw_image: !!image, had_note: !!imageNote, round: history.filter(m => m.role === "user").length, resolved: !!out.resolved });
     console.log(`噩梦对话 轮次:${history.filter(m=>m.role==='user').length} 看图:${image ? "是" : (imageNote ? "凭笔记" : "否")} ${Date.now() - t0}ms resolved:${!!out.resolved}` + (out.editInstruction ? ` | 解法:${String(out.editInstruction).slice(0,40)}` : ""));
     res.json({ reply: out.reply || "嗯，我在听。", resolved: !!out.resolved, editInstruction: out.editInstruction || "",
       imageNote: typeof out.imageNote === "string" ? out.imageNote.slice(0, 300) : "" });
@@ -763,7 +806,9 @@ app.post("/revise", async (req, res) => {
     const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 2147483647);
 
     // 分工：语言改内容，绘图改构图 —— 画风两边都不许动
-    const layout = sketch ? await describeSketch(sketch) : "";
+    const seg = {}, tAll = Date.now(); const sid = req.body?.sid || null;   // 仪表
+    seg.b_in = bytesOf(image); seg.b_sketch = bytesOf(sketch);
+    const layout = sketch ? await timed(seg, "t_sketch", () => describeSketch(sketch)) : "";
     const tail = "。保持抽象梦境风格，画面里不要任何文字、不要人脸。";
     let editPrompt;
     if (layout) {
@@ -780,19 +825,22 @@ app.post("/revise", async (req, res) => {
     }
 
     const body = { model: MODEL, prompt: editPrompt, image, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1, seed };
-    const r = await imageFetch(IMAGE_API_BASE + "/images/generations", {
+    const r = await timed(seg, "t_image", () => imageFetch(IMAGE_API_BASE + "/images/generations", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + IMAGE_KEY },
       body: JSON.stringify(body),
-    });
-    const data = await r.json();
+    }));
+    const data = await timed(seg, "t_image_read", () => r.json());
     if (!r.ok) throw new Error(data?.error?.message || ("HTTP " + r.status));
     const b64 = data?.data?.[0]?.b64_json;
     if (!b64) throw new Error("未返回图片（此出图模型可能不支持图生图）");
+    seg.t_server_total = Date.now() - tAll; seg.b_img = Math.round(b64.length * 0.75);
+    logLatency("revise", sid, seg, { mode: mode || "revise", tier: mode === "resolve" ? resolveTier : null });
+    console.log(`⏱ revise(${mode || "revise"}) ${seg.t_server_total}ms = 出图${seg.t_image}+读${seg.t_image_read}${seg.t_sketch ? " 草图" + seg.t_sketch : ""} | 入图${Math.round(seg.b_in / 1024)}KB 出图${Math.round(seg.b_img / 1024)}KB [${CHANNEL}]`);
     console.log(`编辑(${mode || "revise"}): ${String(advice || "(只改构图)").slice(0, 30)}` +
       (mode === "resolve" ? ` | 暖化:${resolveTier}(w=${warmth.toFixed(2)} 轮=${turnsUsed} 图=${imgRound} i=${intensity})` : "") +
       (layout ? ` | 新构图:${layout.slice(0, 40)}` : ""));
-    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout, seed,
+    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout, seed, seg,
       resolveTier: mode === "resolve" ? resolveTier : null,
       resolveWarmth: mode === "resolve" ? Number(warmth.toFixed(2)) : null });
   } catch (err) {
@@ -964,8 +1012,12 @@ wss.on("connection", (socket) => {
   console.log("WS 已连接（ESP 或网页）");
   socket.on("message", (data) => {
     const msg = data.toString();
+    const tIn = Date.now();
+    let n = 0;
     for (const client of wss.clients) {
-      if (client !== socket && client.readyState === 1) client.send(msg);
+      if (client !== socket && client.readyState === 1) { client.send(msg); n++; }
     }
+    // 仪表：中继这一跳有多快（ESP 端到服务端那一跳要硬件才测得到，这里只覆盖服务端内部）
+    if (msg.startsWith("SHAKE")) logLatency("ws_relay", null, { t_relay: Date.now() - tIn }, { fanout: n });
   });
 });
