@@ -464,6 +464,46 @@ Strict JSON: {"pass": true/false, "problem": "short Chinese, empty if pass", "fi
   }
 }
 
+// ---------- 循环缺的另一半：act → 观察 ----------
+// /generate 有 critiqueImage 兜着，resolve 这条路却是「送指令→出图→停」，没有人看改动有没有发生。
+// 这里对着改动前后两张图问一件事：editInstruction 说的那件事，在新图里发生了吗。
+// 与 critiqueImage 的区别：那个问「像不像梦」，这个问「要求的变化做到了吗」。
+// 【只记录，不改行为】——和 critique 的 missing[] 一样，先攒数据看它准不准，再决定要不要触发重做。
+async function verifyEdit(before, after, instruction) {
+  const system = `You check whether ONE requested edit actually happened between two images.
+The first image is BEFORE, the second is AFTER. The requested change (Chinese): ${instruction}
+Judge ONLY whether that requested change is visibly present in the AFTER image compared to the BEFORE image.
+Other differences (style drift, unrelated details moving) do not matter and must not decide your answer.
+If the change happened partially but clearly, answer true.
+Strict JSON: {"changed": true/false, "note": "one short Chinese sentence saying what visibly changed or failed to change"}`;
+  const r = await client.chat.completions.create({
+    model: "gpt-4o-mini",
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: [
+        { type: "text", text: "BEFORE:" }, { type: "image_url", image_url: { url: before } },
+        { type: "text", text: "AFTER:" }, { type: "image_url", image_url: { url: after } },
+      ]},
+    ],
+    response_format: { type: "json_object" }, temperature: 0.1,
+  });
+  const out = JSON.parse(r.choices[0].message.content);
+  return { changed: !!out.changed, note: String(out.note || "").slice(0, 120) };
+}
+
+// 不阻塞出图返回：这一步纯记录，让用户白等一次视觉调用没有道理。结果落 edit-verify.jsonl
+function verifyEditInBackground(before, after, instruction, meta) {
+  verifyEdit(before, after, instruction).then(v => {
+    console.log(`改动核查: ${v.changed ? "做到了" : "没做到"} | ${v.note} | 指令:${String(instruction).slice(0, 30)}`);
+    try {
+      appendFileSync("edit-verify.jsonl", JSON.stringify({
+        at: new Date().toISOString(), ...meta,
+        instruction: String(instruction).slice(0, 160), changed: v.changed, note: v.note,
+      }) + "\n");
+    } catch (e) { console.error("edit-verify 写入失败:", e.message); }
+  }).catch(e => console.error("改动核查失败（不影响出图）:", e.message));
+}
+
 // 自评打回时的一次性重画：img2img 只修问题，不动其余
 async function redoOnce(imageDataURL, fix, seed) {
   const body = {
@@ -649,7 +689,8 @@ app.post("/metrics", (req, res) => {
 // 边界：不诊断、不深挖创伤、不说教；结局必须来自 user 自己的意象；user 持续痛苦就温柔收尾不硬掰。
 app.post("/nightmare-chat", async (req, res) => {
   try {
-    const { dream, history = [], finalRound = false, echo = "", language = "zh", entities = [] } = req.body || {};
+    const { dream, history = [], finalRound = false, echo = "", language = "zh", entities = [],
+            image = "", imageNote = "" } = req.body || {};
     if (!dream) return res.status(400).json({ error: "缺少梦境" });
     const echoLine = echo ? `\n\n你还留意到梦境日记里的一个呼应：「${echo}」。如果自然，可以在某一轮里轻轻提起它（如「上次梦里那盏灯，这次也可以带上吗？」），但绝不强行、不分析、不说教。` : "";
     // 回复语言跟着说话人走（英文梦拿到英文开场白，就不该被中文回复）
@@ -660,7 +701,15 @@ app.post("/nightmare-chat", async (req, res) => {
     const entityLine = entityNames.length
       ? `\n\n【梦里的东西】${entityNames.join("、")}。直接叫它们的名字（如「那个${entityNames[0]}」），不要笼统地说「那个可怕的东西」。`
       : "";
-    const system = `你是 DreamScope 梦境装置里的温柔向导。用户刚讲了一个噩梦：「${dream}」，它已被如实画了下来。你的任务：通过简短对话，和用户一起重构这个噩梦的意义，引导它走向一个由用户自己想出的、温暖或有力量的结局。${echoLine}${entityLine}${replyLang}
+    // 看图：用户面前摆的是一张画，向导却只拿到梦境文字——critique 的 missing[] 已经证明
+    // 图里有时根本没有梦里说的东西。为省成本只在图变了的那一轮附图（见前端 nmSeenImg）；
+    // 那一轮顺便让它写下 imageNote，之后的纯对话轮把这段文字带回来，视觉记忆就跨轮存活了。
+    const seeBlock = image
+      ? `\n\n【你看到的画】用户此刻正对着下面这张画。以画面里【实际存在】的东西为准来对话：梦里提到过、但画上找不到的，不要假装它在；画上有而梦里没提的，可以自然地当作这个梦的一部分。resolved 时的 editInstruction 要指向画面里真实的位置、颜色和形状（如「把左上角那团深色调淡，让它散成细碎的光点」），而不是笼统的概念。\n另外在 JSON 里写一条 "imageNote"：用一两句中文记下这张画里实际有什么（位置、主要颜色、最显眼的形状），供你后面几轮回忆——它不会给用户看。`
+      : (imageNote
+        ? `\n\n【你先前看过这张画，当时记下的是】${String(imageNote).slice(0, 300)}\n仍以画面里实际有的东西为准；这一轮没有再附图。`
+        : "");
+    const system = `你是 DreamScope 梦境装置里的温柔向导。用户刚讲了一个噩梦：「${dream}」，它已被如实画了下来。你的任务：通过简短对话，和用户一起重构这个噩梦的意义，引导它走向一个由用户自己想出的、温暖或有力量的结局。${echoLine}${entityLine}${seeBlock}${replyLang}
 
 规则：
 - 每次只说一两句话，口吻温暖、具体、带一点点玩心；通常以一个引导性的问题结尾（如「如果朋友和你在一起，是不是就能一起面对了？」）
@@ -670,15 +719,24 @@ app.post("/nightmare-chat", async (req, res) => {
 - 若用户持续表达真实的痛苦、抗拒或不想继续，不要硬掰：温柔收尾，resolved 设 true，editInstruction 用最轻的改动（如「一层柔和的晨光慢慢漫进画面边缘」）${finalRound ? `
 - 这是最后一轮：如果用户仍未到达正面理解，主动提出一个提议式的温柔结局并用问句征询（如「要不要试试让月光把它变小？」）；如果用户对你上一轮的提议表示了同意，立即标记 resolved 并按该提议写 editInstruction` : ""}
 
-严格返回 JSON：{"reply":"你要说的话","resolved":true或false,"editInstruction":"仅 resolved 时给出，否则为空字符串"}`;
+严格返回 JSON：{"reply":"你要说的话","resolved":true或false,"editInstruction":"仅 resolved 时给出，否则为空字符串"${image ? `,"imageNote":"一两句中文，记下画面里实际有什么"` : ""}}`;
     const messages = [ { role: "system", content: system },
       ...history.filter(m => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string").slice(-20) ];
+    // 图挂在最后一条用户发言上（视觉模型要求图和话在同一条消息里）；没有用户发言就单独加一条
+    if (image) {
+      const lastUser = [...messages].reverse().find(m => m.role === "user");
+      const block = { type: "image_url", image_url: { url: image } };
+      if (lastUser) lastUser.content = [{ type: "text", text: lastUser.content }, block];
+      else messages.push({ role: "user", content: [{ type: "text", text: "这是我此刻看到的画。" }, block] });
+    }
+    const t0 = Date.now();
     const r = await client.chat.completions.create({
       model: "gpt-4o-mini", messages, response_format: { type: "json_object" }, temperature: 0.7,
     });
     const out = JSON.parse(r.choices[0].message.content);
-    console.log(`噩梦对话 轮次:${history.filter(m=>m.role==='user').length} resolved:${!!out.resolved}` + (out.editInstruction ? ` | 解法:${String(out.editInstruction).slice(0,40)}` : ""));
-    res.json({ reply: out.reply || "嗯，我在听。", resolved: !!out.resolved, editInstruction: out.editInstruction || "" });
+    console.log(`噩梦对话 轮次:${history.filter(m=>m.role==='user').length} 看图:${image ? "是" : (imageNote ? "凭笔记" : "否")} ${Date.now() - t0}ms resolved:${!!out.resolved}` + (out.editInstruction ? ` | 解法:${String(out.editInstruction).slice(0,40)}` : ""));
+    res.json({ reply: out.reply || "嗯，我在听。", resolved: !!out.resolved, editInstruction: out.editInstruction || "",
+      imageNote: typeof out.imageNote === "string" ? out.imageNote.slice(0, 300) : "" });
   } catch (err) {
     console.error("噩梦对话失败:", err.message);
     res.status(500).json({ error: err.message });
@@ -734,6 +792,11 @@ app.post("/revise", async (req, res) => {
     console.log(`编辑(${mode || "revise"}): ${String(advice || "(只改构图)").slice(0, 30)}` +
       (mode === "resolve" ? ` | 暖化:${resolveTier}(w=${warmth.toFixed(2)} 轮=${turnsUsed} 图=${imgRound} i=${intensity})` : "") +
       (layout ? ` | 新构图:${layout.slice(0, 40)}` : ""));
+    // act → 观察：解法链上每次出图后核查一次「要求的变化发生了吗」（只记录，不阻塞、不改行为）
+    if (mode === "resolve" && advice) {
+      verifyEditInBackground(image, `data:image/png;base64,${b64}`, advice,
+        { imgRound: Number(imgRound) || 1, tier: resolveTier, warmth: Number(warmth.toFixed(2)), intensity });
+    }
     res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout, seed, resolveTier: mode === "resolve" ? resolveTier : null });
   } catch (err) {
     console.error("修订/延续失败:", err.message);

@@ -16,3 +16,4 @@ metrics.jsonl
 
 # 影子对比数据（本地私有）
 shadow-extract.jsonl
+edit-verify.jsonl

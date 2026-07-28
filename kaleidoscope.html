@@ -221,6 +221,7 @@ let currentSeed=null; // 出图 seed：随修订沿用、随图入库，用于�
 let currentEntities=[], currentLang='zh', currentSetting='';   // 梦里说的实体 + 梦的语言（动画主体、对话语言都跟着它）
 let currentIntensity=null;              // 梦有多重：resolve 时越重越不容易一步到暖
 let nmTurnsUsed=0, nmImgRound=0;        // 用户投入：聊满几轮 / 这是第几次解法改图（0=还没进解法链）
+let nmSeenImg=null, nmImageNote='';     // 向导上次看的是哪张图 + 它自己记下的画面笔记（跨轮的视觉记忆）
 // 画廊摘要：只取文字/标签/日期喂给「回声」，绝不带缩略图（省流量、也无需图）
 // 摘要带上 setting/entities（temperature 0 提取的稳定锚点）；旧数据没有就留空，不报错
 function memoryDigest(){ try{ return gallery.slice(0,40).map(g=>({dream:(g.dream||'').slice(0,60), tags:(g.tags||[]).slice(), date:fmtDate(g.t), setting:g.setting||'', entities:(g.entities||[])})); }catch(_){ return []; } }
@@ -365,12 +366,19 @@ function exitNightmare(){ nmMode=false; bGen.textContent='✦ 生成并展开'; 
 async function nmSend(text){
   nmAdd('user',text); nmHistory.push({role:'user',content:text}); nmRounds++;
   bGen.disabled=true;
+  // 成本控制：只在图【变过】的那一轮附图（第一次开口、以及每次 img2img 出新图之后）。
+  // 中间的纯对话轮不传，靠上一轮拿回来的 imageNote 记住它看过什么。
+  const imgChanged = !!lastBaseImageURL && lastBaseImageURL!==nmSeenImg;
+  const shot = imgChanged ? await downscale(lastBaseImageURL,512) : '';
   try{
     // 45秒超时保护:接力方偶尔挂起,不设超时按钮会永久卡死
     const r=await fetch('/nightmare-chat',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({dream:nmDream, history:nmHistory, finalRound:nmRounds>=5, echo:currentEcho, language:currentLang, entities:currentEntities}),
+      body:JSON.stringify({dream:nmDream, history:nmHistory, finalRound:nmRounds>=5, echo:currentEcho, language:currentLang, entities:currentEntities,
+        image:shot, imageNote:nmImageNote}),
       signal:AbortSignal.timeout(45000)});
     const d=await r.json(); if(!r.ok) throw new Error(d.error||'对话失败');
+    if(imgChanged) nmSeenImg=lastBaseImageURL;          // 看过了，下一轮别再传
+    if(d.imageNote) nmImageNote=d.imageNote;            // 换成新图的笔记
     nmAdd('assistant',d.reply); nmHistory.push({role:'assistant',content:d.reply});
     if(journey){ journey.rounds=nmRounds; if(d.resolved) journey.via = nmRounds>=5 ? 'proposal' : 'user'; }
     if(d.resolved && d.editInstruction){
@@ -402,7 +410,7 @@ async function generateDream(){
     sketchDirty=false;   // 已消费；接下来纯说话的修订不该再被这张草图影响
     // 快照本次生成的输入：原梦、构图、草图缩略图；修订史清零
     originalDream=dream; reviseHistory=[]; currentLayout=data.layout||''; currentEcho=data.echo||''; currentSeed=(data.seed??null); currentEntities=(data.entities||[]); currentLang=(data.language||'zh'); currentSetting=(data.setting||''); currentIntensity=(data.intensity??null);
-    nmTurnsUsed=0; nmImgRound=0;   // 新的梦 = 新的解法链
+    nmTurnsUsed=0; nmImgRound=0; nmSeenImg=null; nmImageNote='';   // 新的梦 = 新的解法链、新的视觉记忆
     sketchSnap = sketch ? await downscale(sketch,128) : '';
     // 新旅程开始（只记数字与枚举；梦境原文永不记）——带上产生它的参数，才能追因
     journey={ t0:Date.now(), style:data.style, nightmare:!!data.isNightmare, sketch:!!sketch,
