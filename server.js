@@ -491,7 +491,7 @@ Strict JSON: {"changed": true/false, "note": "one short Chinese sentence saying 
   return { changed: !!out.changed, note: String(out.note || "").slice(0, 120) };
 }
 
-// 不阻塞出图返回：这一步纯记录，让用户白等一次视觉调用没有道理。结果落 edit-verify.jsonl
+// 不阻塞调用方：这一步纯记录，让用户白等一次视觉调用没有道理。结果落 edit-verify.jsonl
 function verifyEditInBackground(before, after, instruction, meta) {
   verifyEdit(before, after, instruction).then(v => {
     console.log(`改动核查: ${v.changed ? "做到了" : "没做到"} | ${v.note} | 指令:${String(instruction).slice(0, 30)}`);
@@ -792,16 +792,25 @@ app.post("/revise", async (req, res) => {
     console.log(`编辑(${mode || "revise"}): ${String(advice || "(只改构图)").slice(0, 30)}` +
       (mode === "resolve" ? ` | 暖化:${resolveTier}(w=${warmth.toFixed(2)} 轮=${turnsUsed} 图=${imgRound} i=${intensity})` : "") +
       (layout ? ` | 新构图:${layout.slice(0, 40)}` : ""));
-    // act → 观察：解法链上每次出图后核查一次「要求的变化发生了吗」（只记录，不阻塞、不改行为）
-    if (mode === "resolve" && advice) {
-      verifyEditInBackground(image, `data:image/png;base64,${b64}`, advice,
-        { imgRound: Number(imgRound) || 1, tier: resolveTier, warmth: Number(warmth.toFixed(2)), intensity });
-    }
-    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout, seed, resolveTier: mode === "resolve" ? resolveTier : null });
+    res.json({ image: `data:image/png;base64,${b64}`, scene: editPrompt, layout, seed,
+      resolveTier: mode === "resolve" ? resolveTier : null,
+      resolveWarmth: mode === "resolve" ? Number(warmth.toFixed(2)) : null });
   } catch (err) {
     console.error("修订/延续失败:", err.message);
     res.status(500).json({ error: err.message });
   }
+});
+
+// ---------- act → 观察：核查解法改图有没有真的发生（只记录，不改行为）----------
+// 为什么由前端触发而不是在 /revise 里顺手做：核查要看前后两张图，原尺寸 PNG 一张就
+// ≈630KB base64，实测单张视觉调用要 80 秒——两张纯属浪费。服务端没有图像库缩不了图，
+// 浏览器有 canvas，所以由前端把两张都缩成 512 再送来。丢了也无所谓：这条数据只用来
+// 看这个判断准不准，不影响任何出图结果。
+app.post("/verify-edit", (req, res) => {
+  const { before, after, instruction, imgRound = 1, tier = "", warmth = null, intensity = null } = req.body || {};
+  if (!before || !after || !instruction) return res.status(400).json({ error: "缺少前后图或指令" });
+  verifyEditInBackground(before, after, instruction, { imgRound: Number(imgRound) || 1, tier, warmth, intensity });
+  res.json({ queued: true });   // 立刻返回，不让前端等
 });
 
 // ---------- 让梦动起来：图 → 5秒动画（异步任务制，供应商可插拔）----------
