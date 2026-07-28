@@ -94,7 +94,7 @@ const MODEL = process.env.IMAGE_MODEL || "gpt-image-2";  // 出图模型（StepF
 // ---------- 三种风格抽签（每种被抽到的概率均为 1/3）----------
 // 三段为你提供的「Style 部分」原文（各自的 Avoid / Strictly no 都保留）；
 // 「转化」（POV + 噩梦→温柔 + 抽象无脸）统一在出图前由 interpretDream 完成，三种风格共用。
-const STYLES = {
+export const STYLES = {
   // 只描述「怎么画」：笔触、质感、边缘、形态如何生成。
   // 不含调色板（归 PALETTE，由 darkness×style 决定）、不含构图（归草图/场景）、不含具体物件（那是内容）。
   // 判据：对每个名词问「这东西可能出现在某人的梦里吗？」——会 → 是内容，拿掉。
@@ -112,7 +112,7 @@ const STYLES = {
 // ---------- 调色板层：由 darkness × style 决定（硬编码九格，可测可复现）----------
 // 「暗」在每种风格里不是同一件事：柔焦的暗是冷雾，海报的暗是深色而非黑色，线稿的暗是笔触密度。
 // 一句通用的「避免大面积纯黑」会误伤本来就正常的风格，所以分风格写。
-const PALETTE = {
+export const PALETTE = {
   geometric: {
     warm: "Palette: bright, saturated color fields; high-key and lively.",
     mild: "Palette: desaturated and cooled color fields, with a few deeper blocks; muted rather than bright.",
@@ -130,7 +130,7 @@ const PALETTE = {
   },
 };
 // 均匀随机：三个 key 概率各 1/3
-function drawStyle() {
+export function drawStyle() {
   const keys = Object.keys(STYLES);
   const key = keys[Math.floor(Math.random() * keys.length)];
   return { key, text: STYLES[key] };
@@ -156,7 +156,7 @@ const TAG_VOCAB = "water, ocean, sky, star, space, light, nature, forest, mounta
 const VOCAB_SET = new Set(TAG_VOCAB.split(",").map(s => s.trim()));
 function stemTag(s){ s = String(s).toLowerCase().trim(); if (s.length > 3 && s.endsWith("s") && !s.endsWith("ss")) s = s.slice(0, -1); return s; }
 // 归一后只保留词表内的词，最多 6 个
-function normTags(arr){ return Array.isArray(arr) ? [...new Set(arr.map(stemTag).filter(t => VOCAB_SET.has(t)))].slice(0, 6) : []; }
+export function normTags(arr){ return Array.isArray(arr) ? [...new Set(arr.map(stemTag).filter(t => VOCAB_SET.has(t)))].slice(0, 6) : []; }
 
 // ---------- Prompt 1：只判定，不转译 ----------
 async function classifyDream(dream) {
@@ -211,11 +211,11 @@ Strict JSON only: {"scene":"...","tags":["..."],"opener":"..."}`;
 // （三套 STYLES 的禁令都写在以 "Strictly no text" 开头的那句里，整句替换）
 // 只精确移除「恐惧相关」的禁止词，其余禁止项（防大面积黑、防写实/照片感等）一律保留。
 // 旧写法 /Strictly no text[^.]*\./ 会把整句连同这些护栏一起替换掉——正好在最需要它们的噩梦分支。
-const FEAR_TERMS = [
+export const FEAR_TERMS = [
   "monsters", "eyes", "dark figures", "black silhouettes", "chase scenes",
   "looming shapes", "horror mood", "heavy shadows", "threatening scale contrast",
 ];
-function nightmareStyle(text) {
+export function nightmareStyle(text) {
   let out = text;
   for (const t of FEAR_TERMS) {
     out = out.replace(new RegExp(`,\\s*${t}\\b`, "gi"), "")   // 逗号分隔项
@@ -307,7 +307,7 @@ Also choose 2-5 tags that best fit the dream, using ONLY words from this fixed l
 // 暗度分档：数字只出现在这里。两个 prompt 各自根据档位选自己的措辞——
 // 否则下次调暗度会改一处忘一处，然后同时对 Seedream 说「允许压迫暗影」和「保持明亮通透」，
 // 它不会报错，只会静静给你一个每次都不一样的中间态。
-function darknessLevel(darkness) {
+export function darknessLevel(darkness) {
   if (darkness <= 0) return "warm";
   if (darkness <= 0.5) return "mild";
   return "dark";
@@ -319,7 +319,7 @@ function darknessLevel(darkness) {
 // watermark / negative_prompt 会被按名字校验。所以力度只能用措辞表达——粗糙，
 // 但 RESOLVE_PROMPT 那三档已经证明措辞分档确实出得来效果。
 // 三档就够，不做连续插值（和 darkness 同一个理由：中间态无法验证也无法复现）。
-const SHAKE_PROMPT = [
+export const SHAKE_PROMPT = [
   // 轻晃：涟漪一下，构图颜色都保留
   "像有人轻轻晃了一下这张画：主体、构图、配色全部保持不变，只让画面像水面被碰了一下那样泛起细小的涟漪——边缘轻微流动，纹理略微错位，光斑轻轻晃了晃。改动要很小，一眼还是同一张画。",
   // 中等：认得出是同一个梦，细节重排
@@ -327,7 +327,7 @@ const SHAKE_PROMPT = [
   // 用力：只留主体和情绪，其余重来
   "像有人用力摇散了这张画：只保留画面的主体和情绪基调，其余全部重新落定——构图打散重排，背景、纹理、次要元素统统换过，配色明显改变。仍是同一个梦的另一种样子，不是另一个梦。",
 ];
-function shakePrompt(tier) {
+export function shakePrompt(tier) {
   const t = Math.max(0, Math.min(2, Number(tier) || 0));
   return SHAKE_PROMPT[t];
 }
@@ -337,18 +337,18 @@ function shakePrompt(tier) {
 // 聊了几轮 + 这是第几次改图。梦越重(intensity)越不容易一步到暖 —— 重梦需要更多投入才走到同一档。
 // 分级之后三次 img2img 才有意义：每次再走远一点，读起来是「逐渐化解」，不是「换了张画」。
 // 所有 resolve 相关阈值只在这里出现。
-function resolveWarmth(turnsUsed, imgRound, intensity) {
+export function resolveWarmth(turnsUsed, imgRound, intensity) {
   const t = Math.min(Math.max(Number(turnsUsed) || 0, 0), 5) / 5;          // 0..1 对话投入
   const r = (Math.min(Math.max(Number(imgRound) || 1, 1), 3) - 1) / 2;     // 0..1 改图投入
   const i = Number.isFinite(intensity) ? Math.min(Math.max(intensity, 0), 1) : 0.5;
   return Math.max(0, Math.min(1, 0.5 * t + 0.5 * r - 0.3 * i));           // 重梦要多投入才够
 }
-function resolveLevel(w) {
+export function resolveLevel(w) {
   if (w < 0.25) return "loosen";    // 只松动：仍是暗的
   if (w < 0.6) return "lighten";    // 明显透气：天将亮
   return "warm";                    // 明显温暖：乌云散开
 }
-const RESOLVE_PROMPT = {
+export const RESOLVE_PROMPT = {
   loosen: "在保持这张图的画风与主体骨架大致不变的基础上，让这个梦稍微松动一点。整体仍然是暗的、仍然是同一个梦——只是暗不再压得那么死：最深的黑往里退一点，画面边缘透进一线微光，出现一两处很小的暖色落点。不要整体提亮，不要变成一张温暖的画。具体变化：",
   lighten: "在保持这张图的画风与主体骨架大致不变的基础上，让这个梦明显透气。大面积的死黑退成有色的深调（深蓝、深紫、墨绿），画面整体提亮，像天将亮未亮的那一刻，透出清冷的晨光和一些柔和的亮色。仍保留一部分暗，但暗不再是主角。具体变化：",
   warm: "在保持这张图的画风与主体骨架大致不变的基础上，让这个梦走向它温暖的结局。【色彩必须发生大变化】：原来大面积的黑色、深暗、血红全部褪去或被点亮，整幅画显著提亮、变通透；铺满晨光般的金色、桃色、奶油、薄荷与天蓝等明亮柔和的色彩，像天刚亮、乌云散开的那一刻。画面里不允许再有大块黑色或红色，暗色只可作极少量点缀。具体变化：",
@@ -407,7 +407,7 @@ Strict JSON only: {"scene":"...","tags":["..."],"opener":"..."}`;
 
 // 统一出图 prompt：darkness 连续控制氛围，取代美梦/噩梦两套模板
 // 分层：全局规则 / 风格(怎么画) / 调色板(darkness×style) / 构图(有草图才说) / 场景(梦的内容)
-function buildScenePrompt(scene, styleText, darkness, layout, styleKey) {
+export function buildScenePrompt(scene, styleText, darkness, layout, styleKey) {
   const level = darknessLevel(darkness);
   const palette = (PALETTE[styleKey] && PALETTE[styleKey][level]) || "";
   // 没草图就什么都不说，让场景自己决定构图——这样草图通道才真正起作用
@@ -1026,12 +1026,14 @@ app.get("/video-proxy", async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-const server = app.listen(PORT, () =>
+// NO_LISTEN=1：只 import 这个文件拿纯函数（evals/ 用），不占端口、不起服务。
+// 默认行为完全不变——不设这个变量就和以前一模一样。
+const server = process.env.NO_LISTEN === "1" ? null : app.listen(PORT, () =>
   console.log(`DreamScope 运行中 → http://localhost:${PORT}`)
 );
 
 // ---------- WebSocket：收 ESP 传感器事件(SHAKE / ROT:n)，转发给所有网页 ----------
-const wss = new WebSocketServer({ server });
+const wss = server ? new WebSocketServer({ server }) : { on(){}, clients: [] };
 wss.on("connection", (socket) => {
   console.log("WS 已连接（ESP 或网页）");
   socket.on("message", (data) => {

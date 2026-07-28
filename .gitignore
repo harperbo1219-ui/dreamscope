@@ -18,3 +18,4 @@ metrics.jsonl
 shadow-extract.jsonl
 edit-verify.jsonl
 latency.jsonl
+evals/results/shots/
