@@ -155,6 +155,13 @@
     <button id="bAnim" title="用这张图当首帧和尾帧，生成5秒可循环的轻柔动画">🎬 让梦动起来</button>
     <button id="bContinue" style="display:none">🧵 继续这个梦</button>
   </div>
+  <!-- 没硬件时用这三个键代替摇一摇：走的是和 ESP 完全相同的那条路（同一个 shakeKickFromMsg） -->
+  <div class="bar">
+    <span class="hint" style="align-self:center">摇一摇（无硬件时）</span>
+    <button class="shake" data-force="14" title="力度 14 · 涟漪一下，主体构图颜色都保留">〰️ 轻晃</button>
+    <button class="shake" data-force="24" title="力度 24 · 认得出是同一个梦，细节重排">💫 中等</button>
+    <button class="shake" data-force="42" title="力度 42 · 只留主体和情绪，其余重来">💥 用力</button>
+  </div>
   <div class="hint">也可以把图片<b>拖到右边圆盘</b>里，或点「载入底图」手动换图 · 在圆盘上<b>左右拖动 = 旋转万花筒</b></div>
 
   <div class="gallery-head" id="galHead" style="display:none">我的收藏 <button id="bRelabel" title="用统一词表给全部收藏重新打标签并聚类">重新打标签</button> <button id="bClearGal" title="清空全部收藏">清空</button></div>
@@ -637,25 +644,34 @@ const STEPS_PER_REV = 15;   // 编码器转一圈的格数（实测约 14~15，�
 let sensorSocket=null, shownURL=null, lastShakeTier=null;   // 最近一次摇动的档位，供改图力度用
 function shareImg(u){ shownURL=u; try{ if(sensorSocket&&sensorSocket.readyState===1) sensorSocket.send('IMG:'+u); }catch(_){} }
 function shareRot(){ try{ if(sensorSocket&&sensorSocket.readyState===1) sensorSocket.send('RTW:'+twistTarget); }catch(_){} }
+// 摇一摇的唯一入口：ESP 的 WS 消息和网页上那三个按钮都走这里。
+// 分成两条路会让「按钮测过了」证明不了硬件能用，所以只留一条。
+function onShake(msg){
+  window.__shakeAt = performance.now();   // 仪表：摇动到达浏览器的时刻（ESP→服务端那一跳要硬件才测得到）
+  const k = shakeKickFromMsg(msg);        // ← 摇的瞬间万花筒就动，不等生成结果
+  lastShakeTier = k.tier;
+  // 上一张还在跑：万花筒照样立刻反应（反馈永远给），但别谎称在改图
+  genStatus.textContent = bGen.disabled
+    ? ['〰️ 轻轻晃了一下','💫 摇了一下','💥 用力摇了一下'][k.tier] + '——上一张还在生成，这次先只晃画面'
+    : ['〰️ 轻轻晃了一下…','💫 摇动了这个梦…','💥 用力摇散了这个梦…'][k.tier];
+  if(recording){ pendingGenerate=true; bMic.click(); }   // 录音中：抖动 = 结束说话并自动生成
+  // 已有图 → 晃「现在这张」（img2img，实测 30 秒）；还没有图 → 才是重新生成（59 秒）。
+  // 「晃一晃这张画」本来就比「换一张」更贴这个动作。
+  else if(!bGen.disabled){ lastBaseImageURL ? reviseImage('', 'shake') : generateDream(); }
+}
+// 没硬件时的三个按钮：发的是和固件一模一样的字符串，力度落在 SHAKE_CUT 的三段中间
+document.querySelectorAll('button.shake').forEach(b=>{
+  b.addEventListener('click',()=>onShake('SHAKE:'+b.dataset.force));
+});
+
 function connectSensors(){
   let s;
   try { s = new WebSocket(`ws://${location.host}`); } catch(_) { return; }
   sensorSocket = s;
   s.onmessage = (e)=>{
     const m = (e.data||'').toString().trim();
-    if(m.indexOf('SHAKE')===0){        // 兼容裸 "SHAKE" 与带力度的 "SHAKE:23.4"
-      window.__shakeAt = performance.now();   // 仪表：摇动到达浏览器的时刻（ESP→服务端那一跳要硬件才测得到）
-      const k = shakeKickFromMsg(m);          // ← 摇的瞬间万花筒就动，不等生成结果
-      lastShakeTier = k.tier;
-      // 上一张还在跑：万花筒照样立刻反应（反馈永远给），但别谎称在改图
-      genStatus.textContent = bGen.disabled
-        ? ['〰️ 轻轻晃了一下','💫 摇了一下','💥 用力摇了一下'][k.tier] + '——上一张还在生成，这次先只晃画面'
-        : ['〰️ 轻轻晃了一下…','💫 摇动了这个梦…','💥 用力摇散了这个梦…'][k.tier];
-      if(recording){ pendingGenerate=true; bMic.click(); }   // 录音中：抖动 = 结束说话并自动生成
-      // 已有图 → 晃「现在这张」（img2img，实测 30 秒）；还没有图 → 才是重新生成（59 秒）。
-      // 「晃一晃这张画」本来就比「换一张」更贴这个动作。
-      else if(!bGen.disabled){ lastBaseImageURL ? reviseImage('', 'shake') : generateDream(); }
-    } else if(m.startsWith('ROT:')){
+    if(m.indexOf('SHAKE')===0){ onShake(m); }   // 兼容裸 "SHAKE" 与带力度的 "SHAKE:23.4"
+    else if(m.startsWith('ROT:')){
       const n = parseInt(m.slice(4), 10);
       if(!isNaN(n)){ twistTarget = -n * (2*Math.PI/STEPS_PER_REV); shareRot(); }   // 旋钮角度(反向) + 同步圆屏
     } else if(m === 'MIC'){
