@@ -5,7 +5,7 @@ import OpenAI from "openai";
 import { initDreamForm, extractDream, routeDream } from "./dream-form.js";
 // 图片格式嗅探独立成模块：storage.js 也要用，放这里会循环依赖
 import { sniffImage, dataURL } from "./imgtype.js";
-import { ensureUser, insertDream, getDream, listSaved, markSaved, ownsDream,
+import { openDB, ensureUser, insertDream, getDream, listSaved, markSaved, ownsDream,
          readImage, deleteDream, deleteUser, purgeUnsaved } from "./storage.js";
 export { sniffImage, dataURL };   // 转出去，测试与既有引用不受影响
 import { WebSocketServer } from "ws";
@@ -772,12 +772,13 @@ app.post("/generate", async (req, res) => {
     // 每生成一张就丢一张。从这里开始止损：行和原图在生成时就写，saved_at 留空；
     // 用户点收藏再标 saved_at。没收藏的废稿由 purgeUnsaved 定期清。
     let dreamId = null;
+    const seriesId = "s_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);  // 新梦 = 新系列
     if (req.guestId) {
       try {
         const row = insertDream({
           userId: req.guestId, rawText: dream, form: cls.form || null, scene: interpreted.scene,
           image: b64, seed, style: style.key, tags: interpreted.tags,
-          sketchJson, layout, hasColour,
+          sketchJson, layout, hasColour, series: seriesId,
         });
         dreamId = row.id;
       } catch (e) { console.error("入库失败（不影响出图）:", e.message); }
@@ -811,6 +812,7 @@ app.post("/generate", async (req, res) => {
       echo, // 与画廊旧梦的意象呼应（可能为空）
       image: dataURL(b64),
       dreamId,   // 前端收藏时用它标 saved_at；没有身份时为 null
+      series: seriesId,
     });
   } catch (err) {
     console.error("生成失败:", err.message);
@@ -852,6 +854,8 @@ const galleryRow = (r) => ({
   scene: r.scene || "", style: r.style || null, seed: r.seed,
   tags: r.tags ? JSON.parse(r.tags) : [], layout: r.layout || null,
   hasColour: r.has_colour === 1,
+  series: r.series || null,
+  morphFrom: r.morph_from_id ? `/image/${r.morph_from_id}` : null,
   // palette 不存，读的时候从 sketch_json 现算
   palette: r.sketch_json ? sketchPalette(JSON.parse(r.sketch_json)).palette : [],
   img: `/image/${r.id}`,
@@ -917,6 +921,7 @@ app.post("/migrate", (req, res) => {
         image: it.img, seed: Number.isInteger(it.seed) ? it.seed : null,
         style: it.style || null, tags: it.tags || [],
         sketchJson: null, layout: it.layout || null, hasColour: null,
+        series: it.series || null,
         form: it.setting || it.entities ? { setting: it.setting || "", entities: it.entities || [] } : null,
       });
       markSaved(row.id, req.guestId);   // 迁进来的都是用户当初收藏过的
@@ -926,10 +931,33 @@ app.post("/migrate", (req, res) => {
       results.push({ i, ok: false, error: e.message, dream: String(it.dream || "").slice(0, 20) });
     }
   }
+  // 第二趟：把「解法图 → 噩梦首帧」的关系接回来。
+  // 旧结构里噩梦原貌既是独立一条、又内联在解法条的 morphFrom 里，是重复的；
+  // 这里按 series 把解法条指向同系列最早的那一条，而不是再存一份图。
+  let linked = 0;
+  try {
+    const bySeries = new Map();
+    for (let i = 0; i < items.length; i++) {
+      const s = items[i]?.series; if (!s || !results[i]?.ok) continue;
+      if (!bySeries.has(s)) bySeries.set(s, []);
+      bySeries.get(s).push({ i, id: results[i].id, t: items[i].t || 0 });
+    }
+    for (let i = 0; i < items.length; i++) {
+      if (!items[i]?.morphFrom || !results[i]?.ok) continue;
+      const mates = (bySeries.get(items[i].series) || []).filter(m => m.i !== i).sort((a, b) => a.t - b.t);
+      if (!mates.length) { results[i].morphLost = true; continue; }   // 找不到就如实标记，不假装接上了
+      openDB().prepare("UPDATE dreams SET morph_from_id = ? WHERE id = ?").run(mates[0].id, results[i].id);
+      linked++;
+    }
+  } catch (e) { console.error("接蜕变关系失败:", e.message); }
+
   const failed = results.filter(r => !r.ok);
+  const morphLost = results.filter(r => r.morphLost).length;
+  if (morphLost) console.log(`  有 ${morphLost} 条的「噩梦→解法」蜕变找不到对应首帧，已如实标记`);
   console.log(`迁移 ${req.guestId}：成功 ${results.length - failed.length}/${items.length}` +
     (failed.length ? ` ｜ 失败 ${failed.length} 条：${failed.map(f => f.i).join(",")}` : ""));
-  res.json({ total: items.length, ok: results.length - failed.length, failed: failed.length, results });
+  res.json({ total: items.length, ok: results.length - failed.length, failed: failed.length,
+             linked, morphLost, results });
 });
 
 // ---------- 埋点：每个梦一条 journey，追加写本地 metrics.jsonl ----------
@@ -1105,7 +1133,21 @@ app.post("/revise", async (req, res) => {
     console.log(`编辑(${mode || "revise"}): ${String(advice || "(只改构图)").slice(0, 30)}` +
       (mode === "resolve" ? ` | 暖化:${resolveTier}(w=${warmth.toFixed(2)} 轮=${turnsUsed} 图=${imgRound} i=${intensity})` : "") +
       (layout ? ` | 新构图:${layout.slice(0, 40)}` : ""));
-    res.json({ image: dataURL(b64), scene: editPrompt, layout, seed, seg,
+    // 修订、解法、摇一摇出的也是 1920 原图 —— 一样在出图这一刻落盘，否则只止损了一半
+    let dreamId = null;
+    if (req.guestId) {
+      try {
+        const row = insertDream({
+          userId: req.guestId, rawText: req.body?.dream || null, scene: editPrompt,
+          image: b64, seed, style: req.body?.style || null,
+          series: req.body?.series || null,
+          // 解法图指向它的噩梦首帧，用来重放「噩梦→解法」蜕变
+          morphFromId: mode === "resolve" ? (req.body?.morphFromId || null) : null,
+        });
+        dreamId = row.id;
+      } catch (e) { console.error("修订入库失败（不影响出图）:", e.message); }
+    }
+    res.json({ image: dataURL(b64), dreamId, scene: editPrompt, layout, seed, seg,
       resolveTier: mode === "resolve" ? resolveTier : null,
       resolveWarmth: mode === "resolve" ? Number(warmth.toFixed(2)) : null });
   } catch (err) {

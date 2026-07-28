@@ -231,7 +231,8 @@ let currentSeed=null; // 出图 seed：随修订沿用、随图入库，用于�
 let currentEntities=[], currentLang='zh', currentSetting='';   // 梦里说的实体 + 梦的语言（动画主体、对话语言都跟着它）
 let currentIntensity=null;              // 梦有多重：resolve 时越重越不容易一步到暖
 let nmTurnsUsed=0, nmImgRound=0;        // 用户投入：聊满几轮 / 这是第几次解法改图（0=还没进解法链）
-let nmSeenImg=null, nmImageNote='';     // 向导上次看的是哪张图 + 它自己记下的画面笔记（跨轮的视觉记忆）
+let nmSeenImg=null, nmImageNote='';
+let nmDreamId=null;                     // 噩梦原图在服务端的行 id —— 解法图用它接蜕变关系     // 向导上次看的是哪张图 + 它自己记下的画面笔记（跨轮的视觉记忆）
 // 画廊摘要：只取文字/标签/日期喂给「回声」，绝不带缩略图（省流量、也无需图）
 // 摘要带上 setting/entities（temperature 0 提取的稳定锚点）；旧数据没有就留空，不报错
 function memoryDigest(){ try{ return gallery.slice(0,40).map(g=>({dream:(g.dream||'').slice(0,60), tags:(g.tags||[]).slice(), date:fmtDate(g.t), setting:g.setting||'', entities:(g.entities||[])})); }catch(_){ return []; } }
@@ -522,6 +523,7 @@ async function generateDream(){
     sketchDirty=false;   // 已消费；接下来纯说话的修订不该再被这张草图影响
     // 快照本次生成的输入：原梦、构图、草图缩略图；修订史清零
     originalDream=dream; reviseHistory=[]; currentLayout=data.layout||''; currentEcho=data.echo||''; currentSeed=(data.seed??null); currentEntities=(data.entities||[]); currentLang=(data.language||'zh'); currentSetting=(data.setting||''); currentIntensity=(data.intensity??null);
+    currentDreamId=(data.dreamId||null); currentSeries=(data.series||currentSeries);   // 服务端建的行 + 系列
     nmTurnsUsed=0; nmImgRound=0; nmSeenImg=null; nmImageNote='';   // 新的梦 = 新的解法链、新的视觉记忆
     sketchSnap = sketch ? await downscale(sketch,128) : '';
     // 新旅程开始（只记数字与枚举；梦境原文永不记）——带上产生它的参数，才能追因
@@ -547,6 +549,7 @@ async function generateDream(){
       latEnd({ style:data.style, nightmare:!!data.offerChatGuide, sketch:!!sketch,
                t_server_total:data.seg?.t_server_total ?? null });
       if(data.offerChatGuide){   // 唯一的门，由服务端 routeDream 决定；不再看 opener 是否为空
+        nmDreamId=currentDreamId;                 // 记住噩梦这一行，解法图指回它
         nmSnap=await downscale(data.image,512);   // 留底：批准解法图时和它一起入库成系列
         offerNightmare(data.opener,img);          // 噩梦：如实展示 + 提供对话入口（点了才进）
       }else{
@@ -591,6 +594,7 @@ async function reviseImage(advice, mode){
       body:JSON.stringify({sid, style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode, sketch, seed:currentSeed,
         sketchJson:(sketch?sketchJSON():null),
         turnsUsed:nmTurnsUsed, imgRound:nmImgRound, intensity:currentIntensity, shakeTier:tierNow,
+        dream:originalDream||'', series:currentSeries, morphFromId:(mode==='resolve'?nmDreamId:null),
         // 解法链的第2、3步：把前面已经做过的改动一起送去，免得重复要求同一件事
         priorEdits:(mode==='resolve'?reviseHistory.map(h=>h.advice).filter(Boolean):[])})});
     const data=await r.json();
@@ -612,6 +616,7 @@ async function reviseImage(advice, mode){
     else reviseHistory.push({ advice: advice||'', layout: data.layout||'' });
     if(data.layout) currentLayout=data.layout;
     if(data.seed!=null) currentSeed=data.seed;
+    if(data.dreamId) currentDreamId=data.dreamId;   // 修订出的是新的一行，收藏时要指向它
     if(sketch) sketchSnap=await downscale(sketch,128);
     latSet('b_img_download', Math.round((data.image||'').length*0.75));
     const tDec=performance.now();
@@ -796,6 +801,77 @@ function fixDataURL(u){
   }
   if(dirty){ try{ localStorage.setItem(GAL_KEY, JSON.stringify(gallery)); console.log('已修正画廊里旧图的 MIME 标签'); }catch(_){} }
 })();
+
+// ================= 步骤2：guest 身份 =================
+// 只存这一个字符串，几十字节。同一台设备再来还是同一个人；换设备就是新人。
+const GUEST_KEY='ds_guest';
+let guestId=localStorage.getItem(GUEST_KEY);
+if(!/^guest_[A-Za-z0-9_-]{6,64}$/.test(guestId||'')){
+  guestId='guest_'+Date.now().toString(36)+Math.random().toString(36).slice(2,12);
+  localStorage.setItem(GUEST_KEY,guestId);
+}
+// 每个请求都带上它。包一层 fetch，免得每处都要记得加 header。
+const _fetch=window.fetch.bind(window);
+window.fetch=(url,init={})=>{
+  const sameOrigin = typeof url==='string' && (url.startsWith('/')||url.startsWith(location.origin));
+  if(!sameOrigin) return _fetch(url,init);
+  const h=new Headers(init.headers||{}); h.set('X-Guest-Id',guestId);
+  return _fetch(url,{...init,headers:h});
+};
+
+// ================= 步骤3：画廊搬到服务端 =================
+// 图片不再存在浏览器里。列表走 /gallery，图片走 /image/:id。
+let currentDreamId=null;          // 服务端为这张图建的行；收藏时用它标 saved_at
+async function loadGallery(){
+  try{
+    const r=await fetch('/gallery'); const d=await r.json();
+    if(!r.ok) throw new Error(d.error||'读画廊失败');
+    gallery=d.items||[];
+    renderGallery();
+  }catch(e){ console.error('读画廊失败:',e); galStatus('读画廊失败：'+e.message,true); }
+}
+function galStatus(msg,bad){
+  let el=document.getElementById('galMsg');
+  if(!el){ el=document.createElement('div'); el.id='galMsg'; el.className='hint';
+    galHead.parentNode.insertBefore(el,galHead.nextSibling); }
+  el.textContent=msg; el.style.color=bad?'#c0392b':''; el.style.display=msg?'':'none';
+}
+
+// ---------- 一次性迁移：旧 localStorage 画廊 → 服务端 ----------
+// 【失败必须看得见】现有的梦迁丢了不可恢复，所以只有【全部成功】才清 localStorage；
+// 只要有一条失败就整批保留，并把失败的条目显示出来。宁可留着重试，也不能悄悄吞掉。
+async function migrateLegacyGallery(){
+  let old=[];
+  try{ old=JSON.parse(localStorage.getItem(GAL_KEY)||'[]'); }catch(_){ old=[]; }
+  if(!old.length) return;
+  galStatus('正在把 '+old.length+' 条旧收藏迁到服务端…（迁完才会清本地）');
+  try{
+    const r=await fetch('/migrate',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({items:old})});
+    const d=await r.json();
+    if(!r.ok) throw new Error(d.error||'迁移失败');
+    if(d.failed>0){
+      const bad=d.results.filter(x=>!x.ok);
+      // 已经迁成功的从本地移除，只把【失败的那几条】留在本地。
+      // 否则重试会把成功的再迁一遍，变成重复。失败的一条都不丢，这是底线。
+      const keep=bad.map(b=>old[b.i]).filter(Boolean);
+      try{ localStorage.setItem(GAL_KEY, JSON.stringify(keep)); }
+      catch(_){ /* 写不回去就整批留着，宁可重复也不丢 */ }
+      galStatus('⚠️ 迁移 '+d.ok+'/'+d.total+' 成功，'+d.failed+' 条失败。失败的 '+keep.length
+        +' 条【仍保留在本地】，成功的已移除（避免重试时重复）。失败原因：'
+        +bad.map(b=>'#'+b.i+'「'+(b.dream||'')+'」'+b.error).join('；'), true);
+      console.error('迁移失败明细',bad);
+      return;
+    }
+    localStorage.removeItem(GAL_KEY);
+    galStatus('✓ '+d.ok+' 条收藏已迁到服务端，本地副本已清除'
+      +(d.morphLost?('（其中 '+d.morphLost+' 条的蜕变首帧没找到对应，已跳过重放）'):''));
+    console.log('迁移完成',d);
+  }catch(e){
+    galStatus('⚠️ 迁移失败，本地数据【已保留】未清除：'+e.message,true);
+    console.error('迁移失败',e);
+  }
+}
 const galEl=document.getElementById('gallery');
 const galHead=document.getElementById('galHead');
 const esc=s=>(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
@@ -880,10 +956,9 @@ function renderGallery(){
     return `<div class="gal-cluster">${head}<div class="gal-cluster-items">${itemsHTML}</div></div>`;
   }).join('');
 }
-function persistGallery(){
-  try{ localStorage.setItem(GAL_KEY, JSON.stringify(gallery)); }
-  catch(e){ while(gallery.length>1){ gallery.pop(); try{ localStorage.setItem(GAL_KEY, JSON.stringify(gallery)); return; }catch(_){} } }
-}
+// 画廊已经在服务端，本地不再存任何图片。
+// （旧实现在配额满时会从尾部悄悄删收藏，用户完全不知情——那个问题随着搬家一起消失了。）
+function persistGallery(){ /* 服务端是唯一真相，这里不再写本地 */ }
 async function saveCurrent(){
   if(!lastBaseImageURL){ genStatus.textContent='先生成或载入一张底图，再收藏'; return; }
   const approving = !!pendingApproveImg;
@@ -893,20 +968,14 @@ async function saveCurrent(){
     latMark('t_morph', tM); latEnd();     // 批准 → 万花筒展开（右格从空白到有画面）
   }
   try{
-    const img=await downscale(lastBaseImageURL, 512);
-    if(!currentSeries) currentSeries=newSeriesId();
-    // 噩梦流程：先放入噩梦原貌（作为系列里更早的一帧），再放解法图——画廊里叠成「从噩梦到解法」
-    const nmThumb = (nmSnap && !nmMode) ? nmSnap : null;   // 蜕变首帧：留给解法卡片，可随时重放
-    if(nmThumb){
-      gallery.unshift({ dream:((originalDream||'')+'（噩梦原貌）').trim(), img:fixDataURL(nmThumb), t:Date.now()-1000, tags:(currentTags||[]).slice(), series:currentSeries, scene:'', style:currentStyle||null, nightmare:true });
-      nmSnap=null;
-    }
-    // 存快照的原梦，不存输入框——语音覆盖式输入下，框里此刻可能是最后一句修订意见
-    // morphFrom：解法卡片带上噩梦帧 -> 点开可重放「噩梦→解法」蜕变（存两帧=记录整段变化，省 localStorage）
-    gallery.unshift({ dream:(originalDream||dreamEl.value||'').trim(), img:fixDataURL(img), t:Date.now(), tags:(currentTags||[]).slice(), series:currentSeries, scene:currentScene||'', style:currentStyle||null,
-      revisions:reviseHistory.slice(), sketch:(sketchSnap?fixDataURL(sketchSnap):null), layout:currentLayout||null, echo:currentEcho||null, morphFrom:(nmThumb?fixDataURL(nmThumb):null), seed:currentSeed, setting:currentSetting||'', entities:(currentEntities||[]).map(e=>({name:e.name,kind:e.kind})) });
-    if(gallery.length>30) gallery=gallery.slice(0,30);
-    persistGallery(); renderGallery();
+    if(!currentDreamId){ genStatus.textContent='这张图还没有在服务端建档（可能生成时没带上身份），无法收藏'; return; }
+    // 噩梦系列：解法图指向噩梦首帧，画廊里点开可重放蜕变（关系存 id，不再存第二份图）
+    const r=await fetch('/gallery/'+currentDreamId+'/save',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ tags:(currentTags||[]), scene:currentScene||'' })});
+    const d=await r.json();
+    if(!r.ok) throw new Error(d.error||'收藏失败');
+    await loadGallery();
     if(approving){ hideOffer(); closeJourney('approved'); }
     genStatus.textContent = approving ? '✓ 已批准收藏，万花筒展开' : '✓ 已收藏（点画廊可重新展开）';
   }catch(e){ genStatus.textContent='收藏失败：'+e.message; }
@@ -914,7 +983,12 @@ async function saveCurrent(){
 // 点画廊里的图 -> 重新载入为底图，万花筒重新展开
 galEl.addEventListener('click', e=>{
   const del=e.target.closest('.gal-del');
-  if(del){ e.stopPropagation(); const i=+del.dataset.del; if(gallery[i] && confirm('删除这条收藏？')){ gallery.splice(i,1); persistGallery(); renderGallery(); } return; }
+  if(del){ e.stopPropagation(); const i=+del.dataset.del; const g=gallery[i];
+    if(g && confirm('删除这条收藏？图片文件也会一起删掉，不可恢复。')){
+      fetch('/gallery/'+g.id,{method:'DELETE'}).then(r=>r.json()).then(d=>{
+        if(d.error) throw new Error(d.error); loadGallery();
+      }).catch(err=>galStatus('删除失败：'+err.message,true));
+    } return; }
   const card=e.target.closest('.gal-card'); if(!card) return;
   const g=gallery[+card.dataset.i]; if(!g) return;
   const img=new Image();
@@ -937,7 +1011,14 @@ bContinue.addEventListener('click', ()=>{
   continuing=true; dreamEl.value='';
   genStatus.textContent='🧵 继续模式：输入或🎤说出这个梦的新发展，再点「✦ 生成并展开」（会在原图上接着改）';
 });
-document.getElementById('bClearGal').addEventListener('click', ()=>{ if(confirm('清空所有收藏？')){ gallery=[]; persistGallery(); renderGallery(); } });
+document.getElementById('bClearGal').addEventListener('click', ()=>{
+  if(!confirm('清空所有收藏？所有梦和图片文件都会被真正删除，不可恢复。')) return;
+  fetch('/gallery',{method:'DELETE'}).then(r=>r.json()).then(d=>{
+    if(d.error) throw new Error(d.error);
+    galStatus('已删除 '+d.dreams+' 条梦、'+d.files+' 个图片文件');
+    loadGallery();
+  }).catch(err=>galStatus('清空失败：'+err.message,true));
+});
 
 // 用统一词表给全部收藏重新打标签（旧图也统一），完成后按相似度聚类
 async function relabelGallery(){
@@ -957,7 +1038,8 @@ async function relabelGallery(){
   genStatus.textContent='✓ 全部重新打标签完成，已按相似度聚类';
 }
 document.getElementById('bRelabel').addEventListener('click', relabelGallery);
-renderGallery();
+// 启动顺序：先把旧的 localStorage 画廊迁上去（迁不干净就保留本地并报错），再从服务端拉列表
+(async()=>{ await migrateLegacyGallery(); await loadGallery(); })();
 </script>
 </body>
 </html>

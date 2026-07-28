@@ -56,7 +56,10 @@ CREATE TABLE IF NOT EXISTS dreams (
   -- 出图那一刻就要把 1920 原图落盘，否则每生成一张就丢一张。但用户可能连按五次
   -- 才满意一张，全塞进画廊没法看。所以行在生成时就写，saved_at 只标「收藏了没」。
   -- NULL = 生成了但没收藏。这【不是软删】：删除仍然是整行 DELETE + 文件 unlink。
-  saved_at      INTEGER
+  saved_at      INTEGER,
+  -- 梦与梦之间的关系（画廊要用）：
+  series        TEXT,      -- 同一个梦的多张叠成一摞（噩梦图 + 解法图 = 一摞）
+  morph_from_id TEXT       -- 解法图指向它的噩梦首帧，用来重放「噩梦→解法」蜕变
 );
 CREATE INDEX IF NOT EXISTS idx_dreams_user ON dreams(user_id, created_at DESC);
 
@@ -92,6 +95,8 @@ const ADDED_COLUMNS = [
   ["dreams", "layout", "TEXT"],
   ["dreams", "has_colour", "INTEGER"],
   ["dreams", "saved_at", "INTEGER"],
+  ["dreams", "series", "TEXT"],
+  ["dreams", "morph_from_id", "TEXT"],
   ["metrics", "has_colour", "INTEGER"],
 ];
 
@@ -186,14 +191,14 @@ export function removeImage(relPath) {
  * has_colour 要存，因为以后要查「用了彩笔的梦是不是更少被重做」。
  */
 export function insertDream({ userId, rawText, form, scene, image, seed, style, tags,
-                              sketchJson, layout, hasColour, embedding }) {
+                              sketchJson, layout, hasColour, embedding, series, morphFromId }) {
   const d = openDB();
   ensureUser(userId);
   const id = rid("dream");
   const imagePath = image ? writeImage(id, image) : null;
   d.prepare(`INSERT INTO dreams
-    (id, user_id, created_at, raw_text, form_json, scene, image_path, seed, style, tags, embedding, sketch_json, layout, has_colour)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    (id, user_id, created_at, raw_text, form_json, scene, image_path, seed, style, tags, embedding, sketch_json, layout, has_colour, series, morph_from_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     id, userId, nowMs(),
     rawText ?? null,
     form ? JSON.stringify(form) : null,
@@ -206,6 +211,8 @@ export function insertDream({ userId, rawText, form, scene, image, seed, style, 
     sketchJson ? (typeof sketchJson === "string" ? sketchJson : JSON.stringify(sketchJson)) : null,
     layout ?? null,
     hasColour == null ? null : (hasColour ? 1 : 0),
+    series ?? null,
+    morphFromId ?? null,
   );
   return getDream(id);
 }
