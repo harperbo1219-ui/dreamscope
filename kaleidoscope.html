@@ -450,7 +450,9 @@ async function reviseImage(advice, mode){
   try{
     const r=await fetch('/revise',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode, sketch, seed:currentSeed,
-        turnsUsed:nmTurnsUsed, imgRound:nmImgRound, intensity:currentIntensity})});
+        turnsUsed:nmTurnsUsed, imgRound:nmImgRound, intensity:currentIntensity,
+        // 解法链的第2、3步：把前面已经做过的改动一起送去，免得重复要求同一件事
+        priorEdits:(mode==='resolve'?reviseHistory.map(h=>h.advice).filter(Boolean):[])})});
     const data=await r.json();
     if(!r.ok) throw new Error(data.error||'处理失败');
     if(sketch){ sketchDirty=false; sketchRead.textContent = data.layout ? '机器把你的草图读成：'+data.layout : '（草图没读出明确构图，这次只按你说的改）'; }

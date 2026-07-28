@@ -688,12 +688,19 @@ app.post("/nightmare-chat", async (req, res) => {
 // ---------- 修订/延续：真·图生图——拿旧图当画布，按指令编辑（不选风格，风格随原图）----------
 app.post("/revise", async (req, res) => {
   try {
-    const { image, advice, mode, sketch, turnsUsed = 0, imgRound = 1, intensity = null } = req.body || {};
+    const { image, advice, mode, sketch, turnsUsed = 0, imgRound = 1, intensity = null, priorEdits = [] } = req.body || {};
     // 光重画草图、一句话不说，也是一次合法的修订
     if (!image || !(advice || sketch)) return res.status(400).json({ error: "缺少图片，或既没意见也没草图" });
     // resolve 专用：这次能暖到什么程度，由「聊了几轮 + 第几次改图 + 梦有多重」共同决定
     const warmth = mode === "resolve" ? resolveWarmth(turnsUsed, imgRound, intensity) : 0;
     const resolveTier = resolveLevel(warmth);
+    // 第2、3次改图时告诉它前面已经做过什么，否则第三轮可能在重复第一轮已经要求过的事。
+    // 只是加进 prompt，不改任何逻辑。
+    const prior = (Array.isArray(priorEdits) ? priorEdits : [])
+      .filter(s => typeof s === "string" && s.trim()).slice(-3).map(s => s.trim().slice(0, 120));
+    const priorBlock = (mode === "resolve" && prior.length)
+      ? `【这张图上已经做过的改动，按先后】${prior.map((s, i) => `${i + 1}) ${s}`).join("；")}。这一次要在它们之上再往前走一步，不要重复已经做过的事。`
+      : "";
     // 沿用前端带来的 seed（同一血脉的修改）；没有就新生成一个，同样记录下来
     const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 2147483647);
 
@@ -709,7 +716,7 @@ app.post("/revise", async (req, res) => {
       const prefix = mode === "continue"
         ? "在保持这张图的画风、配色、构图和主体不变的基础上，让这个梦继续发展、自然演变："
         : mode === "resolve"
-          ? RESOLVE_PROMPT[resolveTier]      // 暖化程度由投入决定，见 resolveWarmth
+          ? priorBlock + RESOLVE_PROMPT[resolveTier]      // 暖化程度由投入决定，见 resolveWarmth
           : "在保持这张图的画风、配色与整体构图不变的前提下，只按要求修改：";
       editPrompt = prefix + advice + tail;
     }
