@@ -77,15 +77,39 @@ const MODEL = process.env.IMAGE_MODEL || "gpt-image-2";  // 出图模型（StepF
 // 三段为你提供的「Style 部分」原文（各自的 Avoid / Strictly no 都保留）；
 // 「转化」（POV + 噩梦→温柔 + 抽象无脸）统一在出图前由 interpretDream 完成，三种风格共用。
 const STYLES = {
-  // 1. 几何海报：密集拼贴、几何/像素、明快高调色
+  // 只描述「怎么画」：笔触、质感、边缘、形态如何生成。
+  // 不含调色板（归 PALETTE，由 darkness×style 决定）、不含构图（归草图/场景）、不含具体物件（那是内容）。
+  // 判据：对每个名词问「这东西可能出现在某人的梦里吗？」——会 → 是内容，拿掉。
+  // 1. 几何海报：拼贴、几何/像素、硬边
   geometric:
-    `Style: bold abstract geometric poster, playful and design-forward. Translate the dream into symbolic graphic forms rather than a literal scene. Use flat irregular polygons, pixel-like stair-step shapes, grid tiles, checker patterns, stripe textures, dots, blocks, capsules, ribbons, rounded rectangles, and abstract map-like fragments. The composition should be dense, integrated, and collage-like rather than sparse. Abstract shapes should overlap, interlock, layer, and partially cover one another to form one dominant central visual mass. Use stacked geometric fragments, woven bands, broken tiles, grids, capsules, polygons, and patterned patches that merge into a single energetic composition. Leave some breathing room near the edges, but let the center be full, connected, and visually dominant. Use bright high-key colors, bold color fields, simple flat shapes, translucent overlays, and textured fills such as halftone, grid, checker, stripes, light grain, and print-like noise. Forms should be symbolic, geometric, and playful, with minimal shading and no realistic depth. Avoid soft scenic waves, flowing organic landscapes, painterly gradients, realistic objects, detailed illustration, too much empty space, isolated floating objects, or overly smooth fantasy atmosphere. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows, threatening scale contrast, realistic landscape, ocean scene, or photorealism.`,
-  // 2. 手绘线描：细铅笔线、童趣涂鸦、散落小符号、留白
+    `Style: bold abstract geometric poster, playful and design-forward. Translate the dream into symbolic graphic forms rather than a literal scene. Build everything from flat irregular polygons, pixel-like stair-step shapes, grid tiles, checker patterns, stripe textures, translucent overlays, and textured fills such as halftone, grid, checker, stripes, light grain and print-like noise. Crisp hard edges, poster-like collage, minimal shading, no realistic depth. Avoid painterly gradients, detailed illustration, photorealism, or 3D rendering. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows, or threatening scale contrast.`,
+  // 2. 手绘线描：连续游走的线、不匀线宽、纸面质感
   doodle:
-    `Style: A delicate whimsical hand-drawn line illustration on a clean white background, using clearly thicker, confident imperfect pencil/ink lines (drawn with a heavier pen nib, still hand-drawn, imperfect and pen-like, not crayon or marker), childlike doodle marks, and scattered symbolic elements. The composition is airy and sparse, with many small separate motifs floating loosely across the page, lightly overlapping and entangled by wandering lines, loops, stems, vines, threads, dots, stars, droplets, leaves, tiny abstract creatures, and simple organic symbols. Use mostly fine outline drawing with minimal flat color fills, like colored pencil or watercolor marker. Keep the palette limited, low-key and refreshing — a few slightly more saturated yet still gentle, fresh colors such as sage green, dusty blue, soft mint and pale cream, applied subtly as small translucent fills and light accents. The drawing should feel handmade, naive, poetic, playful, and slightly fragile, like a page from an artist's sketchbook or a child's dream diagram. Avoid realistic rendering, digital polish, heavy shading, dense coloring, perfect geometry, or clean vector graphics. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows or large dark colors or threatening scale contrast.`,
-  // 3. 柔焦渐变：奶雾背景、无界渐变、柔软大色块
+    `Style: a delicate whimsical hand-drawn line illustration, drawn with confident imperfect pencil/ink lines of uneven weight (a heavier pen nib, hand-drawn and pen-like, not crayon or marker). Forms grow out of continuous wandering strokes that loop, knot and trail off; small hand-inked shapes, dots and threads accumulate where the line lingers. Mostly fine outline drawing with only minimal flat fills, on a white or off-white ground with a soft dotted or lined background texture, like a quiet notebook page. Handmade, naive, poetic, slightly fragile. Avoid realistic rendering, digital polish, heavy shading, perfect geometry, or clean vector graphics. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows or large dark colors or threatening scale contrast.`,
+  // 3. 柔焦渐变：奶雾、无界渐变、羽化边缘（本来就只写画法，只拿掉了调色板那句）
   softfocus:
-    `Style: dreamy soft-focus airbrushed poster illustration; abstract editorial graphic design with a gentle children's-book feeling. Use a milky background, subtle seamless gradients, translucent mist-like blending, feathered edges, powdery grain, and soft symbolic forms. Colors should be light, harmonious, luminous, and smoothly blended with almost no visible boundaries. Use large, soft, bulky abstract forms and rounded silhouette-like color masses. Forms should feel like simplified poster shapes, softly blurred and overlapping, rather than small detailed icons or literal objects. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows, or threatening scale contrast.`,
+    `Style: dreamy soft-focus airbrushed poster illustration; abstract editorial graphic design with a gentle children's-book feeling. Use a milky background, subtle seamless gradients, translucent mist-like blending, feathered edges, powdery grain, and soft symbolic forms. Tones blend smoothly with almost no visible boundaries. Use large, soft, bulky abstract forms and rounded silhouette-like color masses. Forms should feel like simplified poster shapes, softly blurred and overlapping, rather than small detailed icons or literal objects. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows, or threatening scale contrast.`,
+};
+
+// ---------- 调色板层：由 darkness × style 决定（硬编码九格，可测可复现）----------
+// 「暗」在每种风格里不是同一件事：柔焦的暗是冷雾，海报的暗是深色而非黑色，线稿的暗是笔触密度。
+// 一句通用的「避免大面积纯黑」会误伤本来就正常的风格，所以分风格写。
+const PALETTE = {
+  geometric: {
+    warm: "Palette: bright, saturated color fields; high-key and lively.",
+    mild: "Palette: desaturated and cooled color fields, with a few deeper blocks; muted rather than bright.",
+    dark: "Palette: deep indigo, dark wine, ink green and similar DEEP BUT STILL COLOURED fields; explicitly not pure black, and never a large flat black mass.",
+  },
+  doodle: {
+    warm: "Palette: light, airy tints used sparingly as small translucent accents on a pale ground.",
+    mild: "Palette: cooler, greyer tints; the paper ground itself turns faintly grey.",
+    dark: "Palette: the darkness comes from LINE DENSITY — strokes multiply, overlap and press harder, and the paper ground deepens; not from filled black areas.",
+  },
+  softfocus: {
+    warm: "Palette: bright, luminous, translucent tones.",
+    mild: "Palette: the mist cools and dims slightly; tones stay soft.",
+    dark: "Palette: deep, cool gradient layers and darkened mist; the darkness is GRADIENT, never a hard block.",
+  },
 };
 // 均匀随机：三个 key 概率各 1/3
 function drawStyle() {
@@ -323,20 +347,21 @@ Strict JSON only: {"scene":"...","tags":["..."],"opener":"..."}`;
 }
 
 // 统一出图 prompt：darkness 连续控制氛围，取代美梦/噩梦两套模板
-function buildScenePrompt(scene, styleText, darkness, layout) {
-  const composition = layout
-    ? `Composition: arrange the scene like this — ${layout} Follow this spatial arrangement, but render it fully in the STYLE above; never draw outlines, sketch strokes or a diagram.\n`
-    : "";
+// 分层：全局规则 / 风格(怎么画) / 调色板(darkness×style) / 构图(有草图才说) / 场景(梦的内容)
+function buildScenePrompt(scene, styleText, darkness, layout, styleKey) {
   const level = darknessLevel(darkness);
-  const moodLine = level === "warm"
-    ? "Keep the palette soft and luminous; avoid large masses of dark, black or blood red (small accents only)."
-    : level === "mild"
-      ? "The mood is a touch uneasy — slightly muted and cooler, gentle shadows are welcome, but keep it dreamlike; never gory."
-      : "The mood is uneasy and shadowed — darker, cooler tones and oppressive shapes are allowed. Keep it dreamlike and abstract, never gory.";
+  const palette = (PALETTE[styleKey] && PALETTE[styleKey][level]) || "";
+  // 没草图就什么都不说，让场景自己决定构图——这样草图通道才真正起作用
+  const composition = layout
+    ? `Composition: arrange the scene like this — ${layout} Follow this spatial arrangement exactly; the style must not override it. Never draw outlines, sketch strokes or a diagram.\n`
+    : "";
+  const mood = level === "warm" ? ""
+    : level === "mild" ? "The mood is a touch uneasy; keep it dreamlike, never gory.\n"
+      : "The mood is uneasy and shadowed; keep it dreamlike and abstract, never gory.\n";
   return `Create a new 1:1 square DreamScope image. Do not use or edit any previous image.
 ${styleText}
-${composition}${moodLine}
-This is a 1:1 square that will later be processed by a kaleidoscope shader, so do not apply any mirror, radial symmetry or kaleidoscope effect yourself.
+${palette}
+${mood}${composition}This is a 1:1 square that will later be processed by a kaleidoscope shader, so do not apply any mirror, radial symmetry or kaleidoscope effect yourself.
 Scene: ${scene}`;
 }
 
@@ -467,7 +492,7 @@ app.post("/generate", async (req, res) => {
       interpreted = { scene: built.scene, tags: built.tags, isNightmare: cls.isNightmare };
       opener = built.opener || null;
       const styleText = cls.route.useNightmareStyle ? nightmareStyle(style.text) : style.text;
-      prompt = buildScenePrompt(built.scene, styleText, cls.route.darkness, layout);
+      prompt = buildScenePrompt(built.scene, styleText, cls.route.darkness, layout, style.key);
     } else if (cls.isNightmare) {
       // 老路径（flag off / shadow）：保留原 interpretNightmare
       interpreted = await interpretNightmare(dream);
@@ -486,7 +511,7 @@ app.post("/generate", async (req, res) => {
     );
 
     // seed：记录下来随图返回并入库——没有 seed 就无法复现，也做不了后续的实体一致性
-    const seed = Math.floor(Math.random() * 2147483647);
+    const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 2147483647);
     const params = { model: MODEL, prompt, size: process.env.IMAGE_SIZE || "1024x1024", n: 1, seed };
     if (!MODEL.startsWith("gpt-image")) params.response_format = "b64_json"; // StepFun 等需显式要 b64
     const result = await imageClient.images.generate(params);
