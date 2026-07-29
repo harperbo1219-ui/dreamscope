@@ -849,11 +849,15 @@ function fixDataURL(u){
 // ================= 步骤2：guest 身份 =================
 // 只存这一个字符串，几十字节。同一台设备再来还是同一个人；换设备就是新人。
 const GUEST_KEY='ds_guest';
+const MIGRATED_KEY='ds_migrated';   // 迁过的标记：本地副本要等服务端确认后才清
 let guestId=localStorage.getItem(GUEST_KEY);
 if(!/^guest_[A-Za-z0-9_-]{6,64}$/.test(guestId||'')){
   guestId='guest_'+Date.now().toString(36)+Math.random().toString(36).slice(2,12);
   localStorage.setItem(GUEST_KEY,guestId);
 }
+// 同时写 cookie：<img src="/image/xxx"> 由浏览器直接发出，带不上自定义 header。
+// 没有这一行，画廊里所有缩略图都会 400 裂掉。
+document.cookie='ds_guest='+encodeURIComponent(guestId)+'; path=/; max-age=31536000; SameSite=Lax';
 // 每个请求都带上它。包一层 fetch，免得每处都要记得加 header。
 const _fetch=window.fetch.bind(window);
 window.fetch=(url,init={})=>{
@@ -887,8 +891,28 @@ function galStatus(msg,bad){
 async function migrateLegacyGallery(){
   let old=[];
   try{ old=JSON.parse(localStorage.getItem(GAL_KEY)||'[]'); }catch(_){ old=[]; }
+
+  // ---- 第二阶段：上次迁过了，先确认服务端【真的读得回来】，才敢清本地 ----
+  // 教训：上一版迁完立刻清本地，服务端那一份没了就是终点，梦境原文再也找不回来。
+  // 现在本地副本要留到「下一次打开时服务端仍然读得出同样多的条数」为止。
+  const doneRaw=localStorage.getItem(MIGRATED_KEY);
+  if(doneRaw){
+    let done={}; try{ done=JSON.parse(doneRaw); }catch(_){ done={}; }
+    try{
+      const r=await fetch('/gallery'); const d=await r.json();
+      const n=(d.items||[]).length;
+      if(r.ok && n>=(done.count||0)){
+        localStorage.removeItem(GAL_KEY); localStorage.removeItem(MIGRATED_KEY);
+        galStatus('✓ 服务端已确认存有 '+n+' 条，本地副本现在才清除');
+      }else{
+        galStatus('⚠️ 服务端只读到 '+n+' 条，少于迁移时的 '+(done.count||0)+' 条 —— 本地副本【继续保留】，先别清浏览器数据',true);
+      }
+    }catch(e){ galStatus('⚠️ 无法确认服务端数据，本地副本继续保留：'+e.message,true); }
+    return;
+  }
+
   if(!old.length) return;
-  galStatus('正在把 '+old.length+' 条旧收藏迁到服务端…（迁完才会清本地）');
+  galStatus('正在把 '+old.length+' 条旧收藏迁到服务端…（本地副本会先留着）');
   try{
     const r=await fetch('/migrate',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({items:old})});
@@ -896,20 +920,17 @@ async function migrateLegacyGallery(){
     if(!r.ok) throw new Error(d.error||'迁移失败');
     if(d.failed>0){
       const bad=d.results.filter(x=>!x.ok);
-      // 已经迁成功的从本地移除，只把【失败的那几条】留在本地。
-      // 否则重试会把成功的再迁一遍，变成重复。失败的一条都不丢，这是底线。
       const keep=bad.map(b=>old[b.i]).filter(Boolean);
-      try{ localStorage.setItem(GAL_KEY, JSON.stringify(keep)); }
-      catch(_){ /* 写不回去就整批留着，宁可重复也不丢 */ }
+      try{ localStorage.setItem(GAL_KEY, JSON.stringify(keep)); }catch(_){}
       galStatus('⚠️ 迁移 '+d.ok+'/'+d.total+' 成功，'+d.failed+' 条失败。失败的 '+keep.length
-        +' 条【仍保留在本地】，成功的已移除（避免重试时重复）。失败原因：'
-        +bad.map(b=>'#'+b.i+'「'+(b.dream||'')+'」'+b.error).join('；'), true);
+        +' 条【仍保留在本地】。原因：'+bad.map(b=>'#'+b.i+'「'+(b.dream||'')+'」'+b.error).join('；'), true);
       console.error('迁移失败明细',bad);
       return;
     }
-    localStorage.removeItem(GAL_KEY);
-    galStatus('✓ '+d.ok+' 条收藏已迁到服务端，本地副本已清除'
-      +(d.morphLost?('（其中 '+d.morphLost+' 条的蜕变首帧没找到对应，已跳过重放）'):''));
+    // 【全部成功也不清本地】只打个标记。等下一次打开、服务端确认读得回来，才真的清。
+    localStorage.setItem(MIGRATED_KEY, JSON.stringify({at:Date.now(), count:d.ok}));
+    galStatus('✓ '+d.ok+' 条已迁到服务端。本地副本【暂时保留】，下次打开确认无误后自动清除'
+      +(d.morphLost?('（其中 '+d.morphLost+' 条的蜕变首帧没找到对应）'):''));
     console.log('迁移完成',d);
   }catch(e){
     galStatus('⚠️ 迁移失败，本地数据【已保留】未清除：'+e.message,true);

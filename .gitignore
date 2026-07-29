@@ -22,3 +22,4 @@ evals/results/shots/
 
 # 存储层：用户数据与图片，绝不入库
 data/
+data/backups/

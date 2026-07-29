@@ -98,6 +98,8 @@
 <script>
 // guest 身份和主页面共用同一个 key
 const guestId = localStorage.getItem('ds_guest') || '';
+// 缩略图是 <img> 直接发的请求，带不上 header，所以身份也写一份 cookie
+if (guestId) document.cookie = 'ds_guest=' + encodeURIComponent(guestId) + '; path=/; max-age=31536000; SameSite=Lax';
 const _f = window.fetch.bind(window);
 window.fetch = (u, i = {}) => {
   const h = new Headers(i.headers || {}); if (guestId) h.set('X-Guest-Id', guestId);

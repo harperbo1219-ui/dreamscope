@@ -128,9 +128,65 @@ export function openDB(path = DB_PATH) {
     if (!has) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
   }
   assertMetricsClean();   // 每次开库都自查一遍边界，加错列当场就知道
+  healthCheck();          // 库坏了/空了要当场喊出来，不要等用户发现图没了
+  snapshot();             // 每天留一份快照：服务端只有一份就等于没有备份
   return db;
 }
 export function closeDB() { if (db) { db.close(); db = null; } }
+
+// ---------- 启动自检 ----------
+// 教训：曾经出现过「磁盘上 23 张图还在、库却是 0 字节」。当时没有任何提示，
+// 是用户发现画廊全裂了才知道。库和图对不上必须在启动时就喊出来。
+export function healthCheck() {
+  const out = { ok: true, dreams: 0, files: 0, notes: [] };
+  try {
+    const bad = db.prepare("PRAGMA integrity_check").get();
+    const verdict = bad && (bad.integrity_check || Object.values(bad)[0]);
+    if (verdict !== "ok") { out.ok = false; out.notes.push("integrity_check: " + verdict); }
+    out.dreams = db.prepare("SELECT COUNT(*) n FROM dreams").get().n;
+    out.files = existsSync(IMAGE_DIR) ? readdirSync(IMAGE_DIR).filter(f => /\.(jpg|png|webp|gif)$/i.test(f)).length : 0;
+    // 图比行多得多 = 库丢了行。这正是那次事故的形状。
+    if (out.files > 0 && out.dreams === 0) {
+      out.ok = false;
+      out.notes.push(`磁盘上有 ${out.files} 张图，库里却一条记录都没有 —— 库可能被清空或损坏`);
+    } else if (out.files > out.dreams + 5) {
+      out.notes.push(`磁盘 ${out.files} 张图 / 库里 ${out.dreams} 条记录，对不上（孤儿图片？）`);
+    }
+  } catch (e) { out.ok = false; out.notes.push("自检本身失败: " + e.message); }
+  if (!out.ok) {
+    console.error("\n" + "!".repeat(64));
+    console.error("⚠️  数据库自检未通过");
+    for (const n of out.notes) console.error("   · " + n);
+    console.error(`   快照在 ${join(DATA_DIR, "backups")}，可用于恢复`);
+    console.error("!".repeat(64) + "\n");
+  } else if (out.notes.length) {
+    for (const n of out.notes) console.log("数据库提示: " + n);
+  } else {
+    console.log(`数据库自检通过：${out.dreams} 条梦 / ${out.files} 张图`);
+  }
+  return out;
+}
+
+// ---------- 每日快照 ----------
+// VACUUM INTO 是 SQLite 自带的原子备份，可以对着正在用的库做，不会读到半截状态。
+// 一天一份，留最近 14 份。服务端只有一份文件 = 没有备份，出事就是终点。
+const KEEP_SNAPSHOTS = 14;
+export function snapshot() {
+  try {
+    if (db.prepare("SELECT COUNT(*) n FROM dreams").get().n === 0) return null;   // 空库不值得存
+    const dir = join(DATA_DIR, "backups");
+    mkdirSync(dir, { recursive: true });
+    const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const file = join(dir, `dreamscope-${day}.db`);
+    if (!existsSync(file)) {
+      db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+      console.log("已留快照:", file);
+    }
+    const old = readdirSync(dir).filter(f => /^dreamscope-\d{8}\.db$/.test(f)).sort();
+    for (const f of old.slice(0, Math.max(0, old.length - KEEP_SNAPSHOTS))) unlinkSync(join(dir, f));
+    return file;
+  } catch (e) { console.error("快照失败（不影响运行）:", e.message); return null; }
+}
 
 /** 边界自查：metrics 不许有 user_id、不许有任何内容字段 */
 export function assertMetricsClean(d = db) {

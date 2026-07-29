@@ -668,7 +668,10 @@ app.use(express.static(".")); // 提供 index.html 等静态文件
 // 之前的梦自动跟着走，不用迁数据。
 const GUEST_RE = /^guest_[A-Za-z0-9_-]{6,64}$/;
 app.use((req, _res, next) => {
-  const id = req.get("X-Guest-Id") || req.body?.guestId || "";
+  // cookie 也认：<img src="/image/xxx"> 是浏览器自己发的请求，不走前端包的那层 fetch，
+  // 带不上 X-Guest-Id。不认 cookie 的话画廊里所有缩略图都会裂。
+  const cookieId = /(?:^|;\s*)ds_guest=([^;]+)/.exec(req.headers.cookie || "")?.[1] || "";
+  const id = req.get("X-Guest-Id") || req.body?.guestId || decodeURIComponent(cookieId);
   req.guestId = GUEST_RE.test(id) ? id : null;   // 格式不对就当没有，不要拿它去建行
   if (req.guestId) { try { ensureUser(req.guestId); } catch (e) { console.error("建用户失败:", e.message); } }
   next();
@@ -1415,6 +1418,11 @@ app.get("/video-proxy", async (req, res) => {
 const PORT = process.env.PORT || 3000;
 // NO_LISTEN=1：只 import 这个文件拿纯函数（evals/ 用），不占端口、不起服务。
 // 默认行为完全不变——不设这个变量就和以前一模一样。
+// 启动就开库：自检和快照要在【这时候】跑，而不是等第一个请求。
+// 懒加载的话，库坏了也要等有人访问才发现——那就晚了。
+if (process.env.NO_LISTEN !== "1") {
+  try { openDB(); } catch (e) { console.error("开库失败:", e.message); }
+}
 const server = process.env.NO_LISTEN === "1" ? null : app.listen(PORT, () =>
   console.log(`DreamScope 运行中 → http://localhost:${PORT}`)
 );
