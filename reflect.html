@@ -54,8 +54,17 @@
 
   /* 7 注册入口 */
   .save{margin-top:56px;padding:20px 22px;border:1px dashed var(--line);border-radius:12px;color:var(--dim);font-size:14px}
-  .save button{margin-top:10px;font:inherit;padding:8px 18px;border-radius:999px;border:1px solid var(--ink);
+  .save button{margin-top:10px;font:inherit;padding:8px 16px;border-radius:999px;border:1px solid var(--ink);
     background:transparent;color:var(--ink);cursor:pointer}
+  .save button:hover{background:var(--ink);color:#fff}
+  .idbox{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0 6px}
+  .idbox code{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:#fff;color:var(--ink);
+    padding:9px 13px;border-radius:8px;border:1px solid var(--line);user-select:all;word-break:break-all}
+  .idbox button{margin:0}
+  .restore{margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .restore input{font:13px ui-monospace,Menlo,monospace;padding:9px 12px;border-radius:8px;
+    border:1px solid var(--line);min-width:290px;background:#fff;color:var(--ink)}
+  .warn{color:#a4443a}
 
   dialog{border:none;border-radius:14px;padding:0;max-width:min(92vw,760px);background:var(--card)}
   dialog::backdrop{background:#0008}
@@ -147,10 +156,35 @@ let filter = null;                                   // 选中的意象
 
   if (d.reflection) { $('reflectH').style.display = ''; $('reflect').style.display = ''; $('reflect').textContent = d.reflection; }
 
-  // 7 · 注册入口：说实话——他确实积累了东西，也确实会丢
-  $('save').innerHTML = `你已经记录了 ${p.dream_count} 个梦。这些数据存在这台设备上，清除浏览器数据就会消失。
-    <br><button id="bSave">保存下来</button>`;
-  $('bSave').onclick = () => alert('账号功能还没做。现在能做的：不要清除这个浏览器的网站数据。');
+  // 7 · 注册入口：说实话——他确实积累了东西，也确实会丢。
+  // 账号还没做，所以先把【唯一的钥匙】显示出来。不显示等于没有：
+  // 这些梦全挂在浏览器里一串随机字符上，用户看不见就永远抄不走。
+  $('save').innerHTML = `
+    你已经记录了 ${p.dream_count} 个梦。这些梦存在这台设备上，
+    认领它们的只有下面这一串字。<b>清除浏览器数据、或者换一台设备，没有它就再也找不回来。</b>
+    <div class="idbox"><code id="gid"></code><button id="bCopy">复制</button></div>
+    <div class="sub">把它抄在安全的地方。账号功能还没做，这串字暂时就是你的账号。</div>
+    <div class="restore">
+      <input id="rid" placeholder="在新设备上粘贴那串字，找回你的梦" spellcheck="false">
+      <button id="bRestore">用它找回</button>
+    </div>
+    <div class="sub warn" style="margin-top:10px">
+      注意：拿到这串字的人就能看到这些梦。它是钥匙，不是用户名。</div>`;
+  $('gid').textContent = guestId || '(这台设备还没有身份)';
+  $('bCopy').onclick = async () => {
+    try { await navigator.clipboard.writeText(guestId); $('bCopy').textContent = '已复制 ✓'; }
+    catch { $('bCopy').textContent = '请手动选中复制'; }
+    setTimeout(() => { $('bCopy').textContent = '复制'; }, 2000);
+  };
+  $('bRestore').onclick = () => {
+    const v = $('rid').value.trim();
+    if (!/^guest_[A-Za-z0-9_-]{6,64}$/.test(v)) { alert('这串字格式不对。应该是 guest_ 开头的一长串。'); return; }
+    if (v === guestId) { alert('这就是当前设备的身份，不用换。'); return; }
+    if (!confirm('换成这个身份之后，这台设备当前的 ' + p.dream_count + ' 个梦会看不到（它们不会被删除，换回原来那串字就能再看到）。确定吗？')) return;
+    localStorage.setItem('ds_guest', v);
+    document.cookie = 'ds_guest=' + encodeURIComponent(v) + '; path=/; max-age=31536000; SameSite=Lax';
+    location.reload();
+  };
 })();
 
 // 1 · 情绪色带

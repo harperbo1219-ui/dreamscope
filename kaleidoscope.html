@@ -1105,6 +1105,14 @@ async function relabelGallery(){
 }
 // 语音开关：展览现场要能一键静音；状态存本地，刷新不丢
 document.getElementById('bReflect').addEventListener('click',()=>{ location.href='/reflect.html'; });
+// 有收藏之后提醒一次：这些梦挂在一串浏览器里的字上，去反思页把它抄走。
+// 只提醒一次，记在本地，不烦人。
+setTimeout(()=>{ try{
+  if(gallery.length>=3 && !localStorage.getItem('ds_keyhint')){
+    localStorage.setItem('ds_keyhint','1');
+    galStatus('提醒一次：你的梦挂在这台设备的一串身份字上。点「🪞 你记录过的梦」可以看到并抄走它——换设备或清缓存前记得带上。');
+  }
+}catch(_){ } }, 3000);
 const bTTS=document.getElementById('bTTS');
 function renderTTS(){ bTTS.textContent = ttsOn ? '🔊 语音' : '🔇 静音'; bTTS.classList.toggle('active', ttsOn); }
 bTTS.addEventListener('click',()=>{
