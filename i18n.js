@@ -60,9 +60,9 @@ const DICT = {
   // ---- 噩梦流程 ----
   nmOffer:      ["🌙 想聊聊这个梦吗？一起把它带向一个好结局",
                  "🌙 Want to talk about this dream? Let's take it somewhere better together"],
-  nmExit:       ["先不聊了，保留这张噩梦图", "Not now — keep this image as it is"],
+  nmSlow:       ["🌙 （网络有点慢，再试一次…）", "🌙 (network is slow, trying again…)"],
   nmRetry:      ["↻ 重试刚才那句", "↻ Retry that message"],
-  nmOfferTip:   ["点了才进；不想聊就直接收藏", "Only opens if you click. You can just keep the image instead."],
+  nmOfferTip:   ["点了才开始；这个梦会由你自己带向结局", "Click to begin; you'll be the one who takes this dream to its ending"],
 
   // ---- 状态文案 ----
   stEmpty:      ["先写点梦境吧～", "Write a dream first"],
@@ -75,8 +75,10 @@ const DICT = {
   stResolving:  ["✨ 正在把梦引向你说的结局…（约 30 秒）", "✨ Taking the dream toward the ending you described… (about 30s)"],
   stReady:      ["底图已生成 — 满意就点「💾 收藏」批准，右边才展开万花筒",
                  "Image ready — press Keep to approve; only then does the kaleidoscope open"],
-  stNightmare:  ["这个梦有点吓人，已如实画下（左）。满意可直接「💾 收藏」，或点下面聊聊、把它带向好结局",
-                 "This one is frightening, and it's been drawn as it is. Keep it as is, or talk it toward a better ending below."],
+  stNightmareMust:["这个梦有点吓人——已把它如实画下（左）。点下面开始，我们一起把它带向一个好结局。",
+                 "This one is frightening — it's been drawn as it is. Start below, and we'll take it somewhere better together."],
+  stInChat:     ["聊聊吧。结局由你说出来，我只是跟着你走。",
+                 "Let's talk. The ending comes from you — I only follow."],
   stSaved:      ["✓ 已批准收藏，万花筒展开", "✓ Kept and approved — the kaleidoscope opens"],
   stSavedOnly:  ["✓ 已收藏（点画廊可重新展开）", "✓ Kept (open it again from the gallery)"],
   stNoBase:     ["先生成或载入一张底图，再收藏", "Generate or load an image first"],

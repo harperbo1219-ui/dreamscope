@@ -464,12 +464,12 @@ function markChatNotOpened(){
     headers:{'Content-Type':'application/json'},body:JSON.stringify({chat:[],chatRounds:0})}); }catch(_){}
 }
 function offerNightmare(opener,imgEl){
-  pendingApproveImg=imgEl;   // 噩梦图直接可批准——不点也能收藏
+  pendingApproveImg=null;    // 噩梦一定要聊完；这张图不单独作为终点
   nmPendingOpener=opener; nmPendingImg=imgEl;
   nmOffer.style.display='flex';
   nmOffer.innerHTML='<button id="nmOfferBtn" title="'+T('nmOfferTip')+'">'+T('nmOffer')+'</button>';
   document.getElementById('nmOfferBtn').onclick=()=>{ nmOffer.style.display='none'; enterNightmare(nmPendingOpener,nmPendingImg); };
-  genStatus.textContent=T('stNightmare');
+  genStatus.textContent=T('stNightmareMust');
 }
 function hideOffer(){ nmOffer.style.display='none'; }
 let nmMode=false, nmHistory=[], nmRounds=0, nmDream='', nmImgEl=null, nmSnap=null;
@@ -563,18 +563,14 @@ function nmAdd(role,text){ const d=document.createElement('div'); d.className=(r
 }
 function enterNightmare(opener,imgEl){
   nmMode=true; nmHistory=[{role:'assistant',content:opener}]; nmRounds=0; nmDream=originalDream; nmImgEl=imgEl;
-  nmChat.innerHTML='<span class="nm-exit" id="nmExit">'+T('nmExit')+'</span>'; nmChat.style.display='flex';
-  document.getElementById('nmExit').onclick=()=>{ exitNightmare(); pendingApproveImg=nmImgEl; nmSnap=null; if(journey) journey.via='exit';
-    // 聊了几轮但没走到解法，这段对话同样是记录的一部分
-    if(nmDreamId) { try{ fetch('/gallery/'+nmDreamId+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({chat:nmHistory.slice(),chatRounds:nmRounds})}); }catch(_){} } genStatus.textContent='好的。这张图就这样吧——点「💾 收藏」保留，或重新生成'; };
-  nmChat.appendChild(nmRetry); nmRetry.style.display='none'; nmPendingText=null;
+  // 【没有中途退出】噩梦一定要聊完 —— 作品的完整形态是「如实画下 → 一起带向结局」，
+  // 只留一张噩梦图是半个作品。想走的人关掉页面就行，不需要我们在界面上给一个放弃按钮。
+  nmChat.innerHTML=''; nmChat.style.display='flex';
+  nmRetry.style.display='none'; nmPendingText=null;
   nmAdd('assistant',opener);                       // opener 会被 nmAdd 念出来
-  // 退出也是一个选择，同样要让人听见
-  setTimeout(()=>{ if(nmMode) speak(T('nmExit')); }, 400);
   pendingApproveImg=null;   // 门控放在解法图上，噩梦图先只展示
   bGen.textContent=T('btnReply');
-  genStatus.textContent='这个梦有点吓人——已把它如实画下（左）。聊聊吧，我们一起把它带向一个好结局';
+  genStatus.textContent=T('stInChat');
 }
 function exitNightmare(){ nmMode=false; bGen.textContent=T('btnGen'); nmChat.style.display='none'; }
 async function nmSend(text, isRetry){
@@ -595,20 +591,28 @@ async function nmSend(text, isRetry){
   // 这一轮要发的历史 = 已确认的历史 + 这句话（不改动 nmHistory 本身）
   const sendHistory=[...nmHistory,{role:'user',content:text}];
 
-  const attempt=async()=>{
+  const attempt=async(ms)=>{
     const r=await fetch('/nightmare-chat',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({dream:nmDream, history:sendHistory, finalRound:roundNo>=5, echo:currentEcho,
         language:currentLang, entities:currentEntities, image:shot, imageNote:nmImageNote, sid}),
-      signal:AbortSignal.timeout(60000)});
+      signal:AbortSignal.timeout(ms||60000)});
     const d=await r.json();
     if(!r.ok) throw new Error(d.error||'对话失败');
     return d;
   };
+  // 【等待必须看得见】旧版重试循环最长两分钟，期间聊天框里什么都没有，
+  // 「正在等」和「坏了」长得一模一样，用户只能以为它死了。
+  const thinking=document.createElement('div');
+  thinking.className='ai'; thinking.style.opacity='.55'; thinking.textContent='🌙 …';
+  nmChat.appendChild(thinking); nmChat.scrollTop=1e9;   // 永远追加在最后，别插到顶上去
+  let dots=1; const tick=setInterval(()=>{ dots=dots%3+1; thinking.textContent='🌙 '+'…'.repeat(dots); },500);
+
   let d=null, lastErr=null;
-  for(let i=0;i<2 && !d;i++){                 // 掉线就自动重来一次，用户看不见
-    try{ d=await attempt(); }
-    catch(e){ lastErr=e; if(i===0) await new Promise(r=>setTimeout(r,1200)); }
+  for(let i=0;i<2 && !d;i++){
+    try{ d=await attempt(i===0?35000:60000); }   // 第一次给 35 秒，失败得快一点才好补救
+    catch(e){ lastErr=e; if(i===0){ thinking.textContent=T('nmSlow'); await new Promise(r=>setTimeout(r,1200)); } }
   }
+  clearInterval(tick); thinking.remove();
   try{
     if(!d) throw lastErr||new Error('未知错误');
     // 到这里才算数：提交历史、消耗轮数
@@ -632,7 +636,7 @@ async function nmSend(text, isRetry){
     console.error('噩梦对话失败',e);
     const why=/timed out|aborted/i.test(e.message)?'等太久了':'连接断了';
     nmAdd('assistant','（'+why+'，刚才那句没送出去。你的话还在，点下面重试就行——这一轮不算数。）');
-    nmRetry.style.display='';
+    nmChat.appendChild(nmRetry); nmRetry.style.display='';   // 追加到最后，紧跟在那句失败提示下面
   }finally{ bGen.disabled=false; }
 }
 
