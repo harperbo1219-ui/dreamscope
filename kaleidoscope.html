@@ -154,6 +154,7 @@
     <label class="btn">＋ 载入底图<input type="file" id="file" accept="image/*"></label>
     <button id="bRand">随机测试底图</button>
     <button id="bPause">⏸ 暂停动画</button>
+    <button id="bTTS" title="向导说话的声音（展览时可关）">🔊 语音</button>
     <button id="bSave">💾 收藏</button>
     <button id="bAnim" title="用这张图当首帧和尾帧，生成5秒可循环的轻柔动画">🎬 让梦动起来</button>
     <button id="bContinue" style="display:none">🧵 继续这个梦</button>
@@ -457,7 +458,47 @@ function offerNightmare(opener,imgEl){
 }
 function hideOffer(){ nmOffer.style.display='none'; }
 let nmMode=false, nmHistory=[], nmRounds=0, nmDream='', nmImgEl=null, nmSnap=null;
-function nmAdd(role,text){ const d=document.createElement('div'); d.className=(role==='assistant')?'ai':'me'; d.textContent=(role==='assistant'?'🌙 ':'🗣 ')+text; nmChat.appendChild(d); nmChat.scrollTop=1e9; }
+// ================= 语音输出（TTS）=================
+// 用浏览器自带的 speechSynthesis：macOS 上 18 个中文声音全是【本地】的，
+// 零延迟、零成本、断网也能用。这条链路已经有 42 秒的出图等待，再加一次
+// 云端 TTS 往返不划算（而且实测 aiberm 的 tts-1 无可用渠道、方舟这条路是 404）。
+//
+// 【只念仪式性的文字】：向导的每一句、回声。
+// 进度、错误、修订计数一律不念 —— 那些是给眼睛看的，念出来装置会像报站的电梯。
+//
+// ⚠️ 麦克风互锁：这个装置同时在用语音识别输入，喇叭一响麦克风就会听见自己，
+// 在噩梦对话里会变成无限自问自答。所以：开始录音立刻掐掉语音；正在录音时不说话。
+const TTS_KEY='ds_tts';
+let ttsOn = localStorage.getItem(TTS_KEY)!=='0';
+let ttsVoices=[], ttsSpeaking=false;
+const VOICE_PREF={ zh:['Tingting','Shelley','Sandy','Meijia'], en:['Samantha','Karen','Daniel'] };
+function loadVoices(){ ttsVoices=speechSynthesis.getVoices()||[]; }
+loadVoices(); speechSynthesis.onvoiceschanged=loadVoices;
+function pickVoice(lang){
+  const want=(lang==='en')?'en':'zh';
+  for(const name of VOICE_PREF[want]){
+    const v=ttsVoices.find(v=>v.name===name || v.name.startsWith(name+' '));
+    if(v) return v;
+  }
+  return ttsVoices.find(v=>v.lang.toLowerCase().startsWith(want)) || null;   // 换机器时的兜底
+}
+function shutUp(){ try{ speechSynthesis.cancel(); }catch(_){} ttsSpeaking=false; }
+function speak(text, lang){
+  if(!ttsOn || !text || typeof speechSynthesis==='undefined') return;
+  if(recording) return;              // 用户正在说话，不要插嘴（也避免麦克风听见自己）
+  shutUp();                          // 新的一句取消旧的，不排队
+  const u=new SpeechSynthesisUtterance(String(text).slice(0,400));
+  const v=pickVoice(lang||currentLang||'zh');
+  if(v){ u.voice=v; u.lang=v.lang; } else u.lang=(lang==='en')?'en-US':'zh-CN';
+  u.rate=0.94; u.pitch=1.0;          // 略慢一点，配合梦的语气
+  u.onend=()=>{ ttsSpeaking=false; }; u.onerror=()=>{ ttsSpeaking=false; };
+  ttsSpeaking=true;
+  try{ speechSynthesis.speak(u); }catch(_){ ttsSpeaking=false; }
+}
+
+function nmAdd(role,text){ const d=document.createElement('div'); d.className=(role==='assistant')?'ai':'me'; d.textContent=(role==='assistant'?'🌙 ':'🗣 ')+text; nmChat.appendChild(d); nmChat.scrollTop=1e9;
+  if(role==='assistant') speak(text);   // 向导的每一句都念（用户自己说的不念）
+}
 function enterNightmare(opener,imgEl){
   nmMode=true; nmHistory=[{role:'assistant',content:opener}]; nmRounds=0; nmDream=originalDream; nmImgEl=imgEl;
   nmChat.innerHTML='<span class="nm-exit" id="nmExit">先不聊了，保留这张噩梦图</span>'; nmChat.style.display='flex';
@@ -558,7 +599,8 @@ async function generateDream(){
         const tip = rf ? (rf.pass ? '自检 ✓ ｜ ' : (rf.redone ? '自检发现「'+rf.problem+'」已自动重画 ｜ ' : '自检存疑但保留 ｜ ')) : '';
         genStatus.textContent=tip+'底图已生成 — 满意就点「💾 收藏」批准，右边才展开万花筒';
       }
-      if(currentEcho){ echoEl.textContent='🔮 '+currentEcho; echoEl.style.display='block'; } else echoEl.style.display='none';
+      if(currentEcho){ echoEl.textContent='🔮 '+currentEcho; echoEl.style.display='block'; speak(currentEcho); }
+      else echoEl.style.display='none';
     };
     img.onerror=()=>{ genStatus.textContent='底图加载失败'; };
     lastBaseImageURL=data.image;
@@ -657,6 +699,7 @@ bMic.addEventListener('click', ()=>{
   if(recording){ try{ rec && rec.stop(); }catch(_){}; return; }
   rec=new SR(); rec.lang='zh-CN'; rec.interimResults=true; rec.continuous=true;
   finalText=''; micRevise = !!(continuing || pendingApproveImg);
+  shutUp();   // ⚠️ 互锁：先掐掉正在播的语音，否则麦克风会把它录进去
   recording=true; bMic.textContent='⏹ 停止';
   if(continuing){ genStatus.textContent='🎙 听着呢…说出这个梦的新发展，说完按停止'; }
   else if(pendingApproveImg && reviseCount<3){ genStatus.textContent='🎙 听着呢…说出想改进哪里（第 '+(reviseCount+1)+'/3 次）'; }
@@ -978,6 +1021,7 @@ async function saveCurrent(){
     await loadGallery();
     if(approving){ hideOffer(); closeJourney('approved'); }
     genStatus.textContent = approving ? '✓ 已批准收藏，万花筒展开' : '✓ 已收藏（点画廊可重新展开）';
+    speak(currentLang==='en' ? 'Saved.' : '已经收好了。');   // 仪式性的一句：给这个梦一个结束的声音
   }catch(e){ genStatus.textContent='收藏失败：'+e.message; }
 }
 // 点画廊里的图 -> 重新载入为底图，万花筒重新展开
@@ -1037,6 +1081,16 @@ async function relabelGallery(){
   }
   genStatus.textContent='✓ 全部重新打标签完成，已按相似度聚类';
 }
+// 语音开关：展览现场要能一键静音；状态存本地，刷新不丢
+const bTTS=document.getElementById('bTTS');
+function renderTTS(){ bTTS.textContent = ttsOn ? '🔊 语音' : '🔇 静音'; bTTS.classList.toggle('active', ttsOn); }
+bTTS.addEventListener('click',()=>{
+  ttsOn=!ttsOn; localStorage.setItem(TTS_KEY, ttsOn?'1':'0'); renderTTS();
+  if(!ttsOn) shutUp();
+  else speak(currentLang==='en'?'Voice on.':'语音已打开。');   // 顺便让你听见音色
+});
+renderTTS();
+
 document.getElementById('bRelabel').addEventListener('click', relabelGallery);
 // 启动顺序：先把旧的 localStorage 画廊迁上去（迁不干净就保留本地并报错），再从服务端拉列表
 (async()=>{ await migrateLegacyGallery(); await loadGallery(); })();
