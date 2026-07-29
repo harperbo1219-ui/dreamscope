@@ -495,44 +495,54 @@ function pickVoice(lang){
   }
   return ttsVoices.find(v=>v.lang.toLowerCase().startsWith(want)) || null;   // 换机器时的兜底
 }
-function shutUp(){ ttsQueue=[]; try{ speechSynthesis.cancel(); }catch(_){} ttsSpeaking=false; }
-
-// 一口气念完一整段，是机器人感最大的来源：没有断句、没有起伏、语速恒定。
-// 改成【按句子切开、逐句念】，每句之间有自然停顿，并给每句一点点随机的
-// 语速与音高偏移 —— 人说话本来就不会两句一模一样。
-// 这不能把紧凑版音色变成真人，但能去掉一多半的「念稿感」。
-let ttsQueue=[];
-function splitSentences(text){
-  return String(text)
-    .replace(/[🌙🗣✨💫💥〰️🔮✓✦]/g,'')          // 表情符号会被念成一串怪音
-    .split(/(?<=[。！？!?；;…])|(?<=[，,](?=.{6,}))/)  // 句末必断；逗号只在后面还长时才断
-    .map(t=>t.trim()).filter(t=>t.length>0);
+// 优先用服务端的 Edge 神经语音（音质是另一个时代），失败自动退回浏览器自带的。
+// 退回时用户只会觉得"声音变差了"，不会听不见 —— 这条链路挂了不该影响作品。
+let ttsAudio=null, ttsQueue=[];
+function shutUp(){
+  ttsQueue=[];
+  if(ttsAudio){ try{ ttsAudio.pause(); ttsAudio.src=''; }catch(_){} ttsAudio=null; }
+  try{ speechSynthesis.cancel(); }catch(_){}
+  ttsSpeaking=false;
 }
-function speakNext(){
+// —— 兜底：浏览器自带 TTS，按句子切开逐句念（去掉一多半念稿感）——
+function splitSentences(text){
+  return String(text).replace(/[🌙🗣✨💫💥〰️🔮✓✦]/g,'')
+    .split(/(?<=[。！？!?；;…])|(?<=[，,](?=.{6,}))/).map(t=>t.trim()).filter(Boolean);
+}
+function speakNextLocal(){
   if(!ttsQueue.length){ ttsSpeaking=false; return; }
-  if(recording){ ttsQueue=[]; ttsSpeaking=false; return; }   // 用户开口了就让位
+  if(recording){ ttsQueue=[]; ttsSpeaking=false; return; }
   const {text,lang,i,n}=ttsQueue.shift();
   const u=new SpeechSynthesisUtterance(text);
   const v=pickVoice(lang);
   if(v){ u.voice=v; u.lang=v.lang; } else u.lang=(lang==='en')?'en-US':'zh-CN';
-  // 起伏：开头略慢略高，收尾略慢略低——像一句话真的被说完了，而不是被截断
-  const isLast=(i===n-1), isFirst=(i===0);
-  u.rate  = 0.90 + (isFirst?-0.02:0) + (isLast?-0.04:0) + (Math.random()*0.05-0.025);
-  u.pitch = 1.00 + (isLast?-0.06:0) + (Math.random()*0.06-0.03);
-  u.onend=()=>setTimeout(speakNext, isLast?0:170);   // 句间留一口气
-  u.onerror=()=>setTimeout(speakNext,120);
-  try{ speechSynthesis.speak(u); }catch(_){ speakNext(); }
+  const isLast=(i===n-1);
+  u.rate=0.90+(isLast?-0.04:0)+(Math.random()*0.05-0.025);
+  u.pitch=1.00+(isLast?-0.06:0)+(Math.random()*0.06-0.03);
+  u.onend=()=>setTimeout(speakNextLocal,isLast?0:170);
+  u.onerror=()=>setTimeout(speakNextLocal,120);
+  try{ speechSynthesis.speak(u); }catch(_){ speakNextLocal(); }
+}
+function speakLocal(text,lang){
+  const parts=splitSentences(String(text).slice(0,400));
+  if(!parts.length) return;
+  ttsQueue=parts.map((t,i)=>({text:t,lang,i,n:parts.length}));
+  ttsSpeaking=true; speakNextLocal();
 }
 function speak(text, lang){
   if(!ttsOn || !text || typeof speechSynthesis==='undefined') return;
   if(recording) return;              // 用户正在说话，不要插嘴（也避免麦克风听见自己）
   shutUp();
   const L=lang||currentLang||'zh';
-  const parts=splitSentences(String(text).slice(0,400));
-  if(!parts.length) return;
-  ttsQueue=parts.map((t,i)=>({text:t,lang:L,i,n:parts.length}));
+  const clean=String(text).replace(/[🌙🗣✨💫💥〰️🔮✓✦]/g,'').trim().slice(0,400);
+  if(!clean) return;
   ttsSpeaking=true;
-  speakNext();
+  const a=new Audio('/tts?lang='+L+'&text='+encodeURIComponent(clean));
+  ttsAudio=a;
+  a.onended=()=>{ if(ttsAudio===a){ ttsAudio=null; ttsSpeaking=false; } };
+  a.onerror=()=>{ if(ttsAudio!==a) return;      // 已经被 shutUp 换掉就别抢
+    ttsAudio=null; console.warn('神经语音不可用，退回浏览器 TTS'); speakLocal(clean,L); };
+  a.play().catch(()=>{ if(ttsAudio===a){ ttsAudio=null; speakLocal(clean,L); } });
 }
 
 function nmAdd(role,text){ const d=document.createElement('div'); d.className=(role==='assistant')?'ai':'me'; d.textContent=(role==='assistant'?'🌙 ':'🗣 ')+text; nmChat.appendChild(d); nmChat.scrollTop=1e9;

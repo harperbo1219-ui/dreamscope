@@ -5,6 +5,7 @@ import OpenAI from "openai";
 import { initDreamForm, extractDream, routeDream, routeResolve } from "./dream-form.js";
 // 图片格式嗅探独立成模块：storage.js 也要用，放这里会循环依赖
 import { sniffImage, dataURL } from "./imgtype.js";
+import { synth } from "./edge-tts.js";
 import { updateProfile, getProfile, saveReflection, reflectionStale } from "./profile.js";
 const RESOLVE_ROUTE = process.env.RESOLVE_ROUTE || "shadow";   // off | shadow（on 等数据够了再说）
 import { openDB, ensureUser, insertDream, getDream, listSaved, markSaved, ownsDream,
@@ -1313,6 +1314,35 @@ app.get("/reflect", async (req, res) => {
   } catch (err) {
     console.error("反思页失败:", err.message);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- 语音合成：Edge 神经语音（免费、无 key）----------
+// 浏览器自带的 speechSynthesis 在 macOS 上只有紧凑版音色，机器人感就是从那来的。
+// 这里返回 mp3；前端拿不到就自动退回浏览器 TTS，所以这条链路挂了也只是音质变差。
+const TTS_VOICE = { zh: process.env.TTS_VOICE_ZH || "zh-CN-XiaoxiaoNeural",
+                    en: process.env.TTS_VOICE_EN || "en-US-AriaNeural" };
+const ttsCache = new Map();          // 同一句话不重复合成（开场白、固定提示会重复出现）
+app.get("/tts", async (req, res) => {
+  const text = String(req.query.text || "").slice(0, 400).trim();
+  const lang = req.query.lang === "en" ? "en" : "zh";
+  if (!text) return res.status(400).end();
+  const key = lang + "|" + text;
+  try {
+    let buf = ttsCache.get(key);
+    if (!buf) {
+      const t0 = Date.now();
+      buf = await synth(text, { voice: TTS_VOICE[lang], rate: "-8%" });
+      if (ttsCache.size > 200) ttsCache.clear();
+      ttsCache.set(key, buf);
+      console.log(`语音 ${lang} ${Date.now() - t0}ms ${Math.round(buf.length / 1024)}KB | ${text.slice(0, 20)}`);
+    }
+    res.set("Content-Type", "audio/mpeg");
+    res.set("Cache-Control", "private, max-age=86400");
+    res.end(buf);
+  } catch (e) {
+    console.error("语音合成失败（前端会退回浏览器 TTS）:", e.message);
+    res.status(503).end();
   }
 });
 
