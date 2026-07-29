@@ -20,6 +20,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync, readdir
 import { dirname, join, basename } from "path";
 import { fileURLToPath } from "url";
 import { sniffImage } from "./imgtype.js";
+import { PROFILE_SCHEMA } from "./profile.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DATA_DIR = process.env.DATA_DIR || join(HERE, "data");
@@ -121,6 +122,7 @@ export function openDB(path = DB_PATH) {
   // 梦是极私密的数据，"删了但还在磁盘上"不叫删。
   db.exec("PRAGMA secure_delete = ON");
   db.exec(SCHEMA);
+  db.exec(PROFILE_SCHEMA);   // 画像表：只算不显示，见 profile.js
   for (const [table, col, type] of ADDED_COLUMNS) {
     const has = db.prepare(`SELECT COUNT(*) n FROM pragma_table_info(?) WHERE name = ?`).get(table, col).n;
     if (!has) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
@@ -282,6 +284,7 @@ export function deleteUser(userId) {
   let files = 0;
   for (const r of rows) if (removeImage(r.image_path)) files++;
   const dreams = d.prepare("DELETE FROM dreams WHERE user_id = ?").run(userId).changes;
+  d.prepare("DELETE FROM profiles WHERE user_id = ?").run(userId);   // 画像是这个人的东西，一起删
   const users = d.prepare("DELETE FROM users WHERE id = ?").run(userId).changes;
   scrub({ vacuum: true });   // 删号是彻底的：重建文件，不留残页
   return { dreams, users, files };

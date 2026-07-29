@@ -5,6 +5,7 @@ import OpenAI from "openai";
 import { initDreamForm, extractDream, routeDream } from "./dream-form.js";
 // 图片格式嗅探独立成模块：storage.js 也要用，放这里会循环依赖
 import { sniffImage, dataURL } from "./imgtype.js";
+import { updateProfile } from "./profile.js";
 import { openDB, ensureUser, insertDream, getDream, listSaved, markSaved, ownsDream,
          readImage, deleteDream, deleteUser, purgeUnsaved } from "./storage.js";
 export { sniffImage, dataURL };   // 转出去，测试与既有引用不受影响
@@ -1000,6 +1001,12 @@ app.post("/metrics", (req, res) => {
         { side_note: "browser", style: row.style, nightmare: row.nightmare, sketch: row.sketch });
     }
     appendFileSync("metrics.jsonl", JSON.stringify(row) + "\n");
+    // 这一刻就是「session 结束」——前端 closeJourney 时打过来的。顺手刷新这个人的画像。
+    // 画像全部从 dreams 算，metrics 一个字段都没用到（它没有 user_id，也不该有）。
+    if (req.guestId) {
+      try { updateProfile(req.guestId); }
+      catch (e) { console.error("画像更新失败（不影响任何事）:", e.message); }
+    }
     res.json({ ok: true });
   } catch (err) {
     console.error("埋点写入失败:", err.message);
