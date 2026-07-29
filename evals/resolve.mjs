@@ -13,6 +13,24 @@ import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import { loadScaled, savePNG, drawText, fillRect, blit } from "./imglib.mjs";
 
+// 「杜绝大块暗色和亮红」这句话必须变成数字 —— 肉眼判断"够不够暖"不可复现。
+// 三个指标都直接对着用户提的那两条要求：
+//   dark% = 接近黑的像素占比（明度 < 60/255）
+//   red%  = 刺目红的像素占比（红明显压过绿蓝，且够饱和）
+//   亮度  = 平均明度，越高越通透
+function stats(path, tmp) {
+  const img = loadScaled(path, 256, tmp);
+  const d = img.data; let dark = 0, red = 0, sum = 0, n = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    sum += lum; n++;
+    if (lum < 60) dark++;
+    if (r > 110 && r - Math.max(g, b) > 55) red++;
+  }
+  return { dark: +(dark / n * 100).toFixed(1), red: +(red / n * 100).toFixed(1), lum: Math.round(sum / n) };
+}
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "results"); const SHOTS = join(OUT, "shots");
 mkdirSync(SHOTS, { recursive: true });
@@ -65,7 +83,10 @@ for (const c of CASES) {
     writeFileSync(cache, Buffer.from(nightmare, "base64"));
     console.log(`${c.key}: 噩梦底图 darkness=${g.darkness} nm=${g.useNightmareStyle}`);
   }
-  save(nightmare, `${c.key}-0nightmare`);
+  const nf = save(nightmare, `${c.key}-0nightmare`);
+  const ns = stats(nf, join(SHOTS, "_s.bmp"));
+  rows.push({ case: c.key, tier: "nightmare", ...ns });
+  console.log(`  ${c.key} × 原噩梦   暗${String(ns.dark).padStart(5)}%  红${String(ns.red).padStart(4)}%  亮度${String(ns.lum).padStart(3)}`);
 
   for (const t of TIERS) {
     try {
@@ -74,15 +95,16 @@ for (const c of CASES) {
         seed: SEED, turnsUsed: t.turns, imgRound: t.round, intensity: 0.8, priorEdits: [],
       });
       const b64 = d.image.split(",")[1];
-      save(b64, `${c.key}-${t.key}`);
-      rows.push({ case: c.key, tier: t.key, got: d.resolveTier, w: d.resolveWarmth });
-      console.log(`  ${c.key} × ${t.key.padEnd(8)} → 实际档位 ${d.resolveTier} (w=${d.resolveWarmth})`);
+      const f = save(b64, `${c.key}-${t.key}`);
+      const st = stats(f, join(SHOTS, "_s.bmp"));
+      rows.push({ case: c.key, tier: t.key, got: d.resolveTier, w: d.resolveWarmth, ...st });
+      console.log(`  ${c.key} × ${t.key.padEnd(8)} 暗${String(st.dark).padStart(5)}%  红${String(st.red).padStart(4)}%  亮度${String(st.lum).padStart(3)}`);
     } catch (e) { console.log(`  ${c.key} × ${t.key}: ❌ ${e.message}`); rows.push({ case: c.key, tier: t.key, error: e.message }); }
   }
 }
 
 // ---- 联系表：每行 = 一个噩梦，第一列是原噩梦，后三列是三档 ----
-const CELL = 300, LBL = 26, PAD = 8, HEAD = 42;
+const CELL = 300, LBL = 34, PAD = 8, HEAD = 42;
 const COLS = 1 + TIERS.length;
 const W = COLS * (CELL + PAD) + PAD, H = HEAD + CASES.length * (CELL + LBL + PAD) + PAD;
 const sheet = Buffer.alloc(W * H * 4);
@@ -99,7 +121,9 @@ CASES.forEach((c, r) => {
     } else { fillRect(sheet, W, H, cx, cy, CELL, CELL, [60, 30, 30]);
       drawText(sheet, W, H, "failed", cx + 8, cy + 8, 2, [255, 180, 180]); }
     fillRect(sheet, W, H, cx, cy + CELL, CELL, LBL, [40, 40, 46]);
-    drawText(sheet, W, H, `${c.key} ${name === "0nightmare" ? "nightmare" : name}`, cx + 6, cy + CELL + 7, 2, [225, 225, 225]);
+    const st = rows.find(x => x.case === c.key && x.tier === (name === "0nightmare" ? "nightmare" : name));
+    drawText(sheet, W, H, `${c.key} ${name === "0nightmare" ? "nightmare" : name}`, cx + 6, cy + CELL + 4, 2, [225, 225, 225]);
+    if (st && st.dark != null) drawText(sheet, W, H, `dark${st.dark} red${st.red} lum${st.lum}`, cx + 6, cy + CELL + 21, 1, [150, 200, 255]);
   });
 });
 const sheetPath = join(OUT, runName + ".png");
@@ -107,7 +131,16 @@ savePNG(sheetPath, sheet, W, H);
 writeFileSync(join(OUT, runName + ".json"), JSON.stringify({ run: runName, seed: SEED, cases: CASES, rows }, null, 2));
 
 console.log(`\n联系表：${sheetPath}`);
-console.log(`\n看图时问自己三个问题（脚本不替你判断）：`);
-console.log(`  1. 一眼看得出【危险已经过去了】吗？火灭了吗？`);
-console.log(`  2. 救援者/化解物是不是被画成了大块黑影？`);
-console.log(`  3. 横着看，三档的暖度是不是真的在递进？`);
+console.log(`\n========== 与原噩梦相比 ==========`);
+for (const c of CASES) {
+  const n = rows.find(x => x.case === c.key && x.tier === "nightmare");
+  if (!n) continue;
+  console.log(`\n${c.key}  原噩梦: 暗${n.dark}% 红${n.red}% 亮度${n.lum}`);
+  for (const t of TIERS) {
+    const r = rows.find(x => x.case === c.key && x.tier === t.key);
+    if (!r || r.dark == null) continue;
+    const ok = r.dark < 8 && r.red < 3;   // 「杜绝大块暗色和亮红」的量化判据
+    console.log(`  ${t.key.padEnd(8)} 暗${String(r.dark).padStart(5)}% (${(r.dark-n.dark>0?'+':'')+(r.dark-n.dark).toFixed(1)})  红${String(r.red).padStart(4)}%  亮度${String(r.lum).padStart(3)} (${(r.lum-n.lum>0?'+':'')+(r.lum-n.lum)})  ${ok?'✅ 达标':'❌ 未达标'}`);
+  }
+}
+console.log(`\n判据：暗像素(明度<60) < 8%  且  刺目红 < 3%`);

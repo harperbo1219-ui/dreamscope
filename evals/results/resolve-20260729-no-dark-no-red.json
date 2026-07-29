@@ -1,0 +1,125 @@
+{
+  "run": "resolve-20260729-no-dark-no-red",
+  "seed": 20260730,
+  "cases": [
+    {
+      "key": "fire",
+      "dream": "我梦见家里着火了，我什么都拿不走",
+      "edit": "消防员带着水管赶到，水把火完全浇灭，只剩下青烟和湿漉漉的地面"
+    },
+    {
+      "key": "shadow",
+      "dream": "我梦到有大怪兽在黑暗里追我，怎么跑都跑不掉",
+      "edit": "三十个伙伴举着灯一起围过来，怪兽停下来变小了，黑暗被灯光推开"
+    },
+    {
+      "key": "room",
+      "dream": "我梦见被关在一个越来越小的房间里，门不见了",
+      "edit": "墙上出现一扇开着的窗，风和光一起涌进来，房间重新变大"
+    }
+  ],
+  "rows": [
+    {
+      "case": "fire",
+      "tier": "nightmare",
+      "dark": 3.8,
+      "red": 0.6,
+      "lum": 184
+    },
+    {
+      "case": "fire",
+      "tier": "loosen",
+      "got": "loosen",
+      "w": 0,
+      "dark": 0,
+      "red": 0.5,
+      "lum": 215
+    },
+    {
+      "case": "fire",
+      "tier": "lighten",
+      "got": "lighten",
+      "w": 0.26,
+      "dark": 0,
+      "red": 0.6,
+      "lum": 214
+    },
+    {
+      "case": "fire",
+      "tier": "warm",
+      "got": "warm",
+      "w": 0.76,
+      "dark": 0,
+      "red": 0.4,
+      "lum": 214
+    },
+    {
+      "case": "shadow",
+      "tier": "nightmare",
+      "dark": 43.3,
+      "red": 0,
+      "lum": 116
+    },
+    {
+      "case": "shadow",
+      "tier": "loosen",
+      "got": "loosen",
+      "w": 0,
+      "dark": 0.1,
+      "red": 0,
+      "lum": 193
+    },
+    {
+      "case": "shadow",
+      "tier": "lighten",
+      "got": "lighten",
+      "w": 0.26,
+      "dark": 0.1,
+      "red": 0,
+      "lum": 205
+    },
+    {
+      "case": "shadow",
+      "tier": "warm",
+      "got": "warm",
+      "w": 0.76,
+      "dark": 0.1,
+      "red": 0,
+      "lum": 195
+    },
+    {
+      "case": "room",
+      "tier": "nightmare",
+      "dark": 38.1,
+      "red": 0,
+      "lum": 120
+    },
+    {
+      "case": "room",
+      "tier": "loosen",
+      "got": "loosen",
+      "w": 0,
+      "dark": 0,
+      "red": 0,
+      "lum": 196
+    },
+    {
+      "case": "room",
+      "tier": "lighten",
+      "got": "lighten",
+      "w": 0.26,
+      "dark": 0,
+      "red": 0,
+      "lum": 171
+    },
+    {
+      "case": "room",
+      "tier": "warm",
+      "got": "warm",
+      "w": 0.76,
+      "dark": 0,
+      "red": 0,
+      "lum": 179
+    }
+  ]
+}
