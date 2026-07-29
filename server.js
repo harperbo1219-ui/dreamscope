@@ -887,6 +887,17 @@ app.get("/image/:id", (req, res) => {
   } catch (err) { console.error("取图失败:", err.message); res.status(404).end(); }
 });
 
+app.post("/gallery/:id/chat", (req, res) => {
+  // 单独一条：把对话记录补到某个梦上（噩梦图被直接收藏、没聊天时记 0）
+  if (!needGuest(req, res)) return;
+  if (!ownsDream(req.params.id, req.guestId)) return res.status(404).end();
+  const { chat = null, chatRounds = null } = req.body || {};
+  try {
+    openDB().prepare("UPDATE dreams SET chat_json = COALESCE(?, chat_json), chat_rounds = COALESCE(?, chat_rounds) WHERE id = ?")
+      .run(chat ? JSON.stringify(chat) : null, Number.isFinite(chatRounds) ? chatRounds : null, req.params.id);
+    res.json({ ok: true });
+  } catch (e) { console.error("写对话记录失败:", e.message); res.status(500).json({ error: e.message }); }
+});
 app.post("/gallery/:id/save", (req, res) => {
   if (!needGuest(req, res)) return;
   try {
@@ -1122,7 +1133,8 @@ app.post("/nightmare-chat", async (req, res) => {
 // ---------- 修订/延续：真·图生图——拿旧图当画布，按指令编辑（不选风格，风格随原图）----------
 app.post("/revise", async (req, res) => {
   try {
-    const { image, advice, mode, sketch, turnsUsed = 0, imgRound = 1, intensity = null, priorEdits = [], shakeTier = null } = req.body || {};
+    const { image, advice, mode, sketch, turnsUsed = 0, imgRound = 1, intensity = null, priorEdits = [], shakeTier = null,
+            chat = null, chatRounds = null } = req.body || {};
     // 光重画草图、一句话不说，也是一次合法的修订；摇一摇也不需要意见（力度就是意见）
     if (!image || !(advice || sketch || mode === "shake")) return res.status(400).json({ error: "缺少图片，或既没意见也没草图" });
     // resolve 专用：这次能暖到什么程度，由「聊了几轮 + 第几次改图 + 梦有多重」共同决定
@@ -1195,6 +1207,9 @@ app.post("/revise", async (req, res) => {
           series: req.body?.series || null,
           // 解法图指向它的噩梦首帧，用来重放「噩梦→解法」蜕变
           morphFromId: mode === "resolve" ? (req.body?.morphFromId || null) : null,
+          // 噩梦对话整段跟着解法图入库 —— 它是这张图【怎么来的】的唯一记录
+          chat: mode === "resolve" ? chat : null,
+          chatRounds: mode === "resolve" && Number.isFinite(chatRounds) ? chatRounds : null,
         });
         dreamId = row.id;
       } catch (e) { console.error("修订入库失败（不影响出图）:", e.message); }
@@ -1289,7 +1304,7 @@ app.get("/reflect", async (req, res) => {
     if (!profile) return res.json({ profile: null, dreams: [], reflection: "" });
 
     const rows = openDB().prepare(`SELECT id, created_at, form_json, style, saved_at, series, morph_from_id,
-                                          layout, has_colour, scene
+                                          layout, has_colour, scene, chat_json, chat_rounds
                                    FROM dreams WHERE user_id = ? ORDER BY created_at ASC`).all(req.guestId);
     const dreams = rows.map(r => {
       let f = null; try { f = r.form_json ? JSON.parse(r.form_json) : null; } catch {}
@@ -1298,6 +1313,8 @@ app.get("/reflect", async (req, res) => {
         valence: f?.valence ?? null, intensity: f?.intensity ?? null,
         setting: f?.setting || "", entities: (f?.entities || []).map(e => e.name),
         style: r.style, saved: r.saved_at != null, series: r.series,
+        chat: (() => { try { return r.chat_json ? JSON.parse(r.chat_json) : null; } catch { return null; } })(),
+        chatRounds: r.chat_rounds,
         morphFrom: r.morph_from_id ? `/image/${r.morph_from_id}` : null,
       };
     });

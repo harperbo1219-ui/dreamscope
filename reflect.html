@@ -70,6 +70,13 @@
   dialog::backdrop{background:#0008}
   .dlg{padding:22px 24px}
   .dlg h3{margin:0 0 4px;font-size:16px}
+  /* 噩梦对话记录：这张解法图【怎么来的】的唯一记录 */
+  .chat{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+  .chat h4{margin:0 0 10px;font-size:13px;color:var(--dim);font-weight:600;letter-spacing:.06em}
+  .msg{margin:0 0 9px;line-height:1.65;max-width:80%;padding:9px 13px;border-radius:12px;font-size:14px}
+  .msg.ai{background:#f2f0ea}
+  .msg.me{background:#e8eef5;margin-left:auto}
+  .msg b{display:block;font-size:11px;color:var(--dim);font-weight:600;margin-bottom:2px}
   .empty{color:var(--dim);padding:24px 0}
 </style>
 </head>
@@ -244,6 +251,25 @@ function drawTimeline(){
   $('tl').innerHTML = out.join('');
 }
 
+// 整段噩梦对话：和图放在一起看，才知道这张解法图是怎么来的
+function chatBlock(series){
+  const withChat = series.find(s => Array.isArray(s.chat) && s.chat.length);
+  if (!withChat) {
+    const offered = series.find(s => s.chatRounds === 0);
+    return offered ? `<div class="chat"><h4>${T('rChatH')}</h4><p class="sub">${T('rChatNone')}</p></div>` : '';
+  }
+  const rows = withChat.chat.map(m => {
+    const me = m.role === 'user';
+    const d = document.createElement('div');
+    d.className = 'msg ' + (me ? 'me' : 'ai');
+    d.innerHTML = '<b></b>';
+    d.querySelector('b').textContent = me ? T('rChatMe') : T('rChatGuide');
+    d.appendChild(document.createTextNode(m.content || ''));
+    return d.outerHTML;
+  }).join('');
+  return `<div class="chat"><h4>${T('rChatH')} · ${T('rChatRounds', withChat.chatRounds ?? withChat.chat.filter(m=>m.role==='user').length)}</h4>${rows}</div>`;
+}
+
 // 5 · 单个梦 + 它的修订过程
 function openDream(x){
   const series = DATA.dreams.filter(y => y.series && y.series === x.series);
@@ -256,7 +282,8 @@ function openDream(x){
     <h3>${fmt(x.at)}</h3>
     <p class="sub">${[x.setting && x.setting !== 'unclear' ? x.setting : '', (x.entities || []).join('、'), x.style].filter(Boolean).join(' · ')}</p>
     <div class="strip">${morph}${strip}</div>
-    <p class="sub" style="margin-top:14px">${steps.length > 1 ? '这个梦被改过 ' + (steps.length - 1) + ' 次。' : ''}</p>`;
+    <p class="sub" style="margin-top:14px">${steps.length > 1 ? T('rRevisedN', steps.length - 1) : ''}</p>
+    ${chatBlock(series)}`;
   $('dlg').showModal();
 }
 $('dlg').addEventListener('click', e => { if (e.target.id === 'dlg') $('dlg').close(); });

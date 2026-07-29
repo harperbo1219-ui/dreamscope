@@ -63,12 +63,14 @@ const MOTIF_STOP = new Set(["unclear", "unknown", "none", "n/a", "", "无", "不
 export function computeProfile(userId) {
   const d = openDB();
   const rows = d.prepare(`SELECT id, created_at, form_json, style, saved_at, sketch_json, has_colour, series
+                          , chat_rounds
                           FROM dreams WHERE user_id = ? ORDER BY created_at ASC`).all(userId);
   if (!rows.length) return null;
 
   const num = (v) => (Number.isFinite(v) ? v : null);
   let vSum = 0, vN = 0, iSum = 0, iN = 0, sketchN = 0, colourKnown = 0, colourN = 0;
   const byStyle = {};                 // style -> {total, approved}
+  let chatOffered = 0, chatOpened = 0;   // chat_rounds 非 NULL = 提供过入口；>0 = 点开了
   const motifs = new Map();           // norm -> {text, kind, count, last_at}
   const seriesSize = new Map();       // series -> 这一摞有几张（张数-1 = 改了几次）
 
@@ -96,6 +98,7 @@ export function computeProfile(userId) {
     byStyle[st].total++;
     if (r.saved_at != null) byStyle[st].approved++;
 
+    if (r.chat_rounds != null) { chatOffered++; if (r.chat_rounds > 0) chatOpened++; }
     if (r.sketch_json) sketchN++;
     if (r.has_colour != null) { colourKnown++; if (r.has_colour === 1) colourN++; }
     if (r.series) seriesSize.set(r.series, (seriesSize.get(r.series) || 0) + 1);
@@ -122,10 +125,9 @@ export function computeProfile(userId) {
     approve_rate_softfocus: rate("softfocus"),
     sketch_rate: rows.length ? sketchN / rows.length : null,
     colour_rate: colourKnown ? colourN / colourKnown : null,   // 分母只算「知道用没用彩笔」的
-    // ⚠️ 没有任何表记录过「噩梦时点没点开对话」，所以这一项现在【只能是 null】。
-    //    要填它需要在 dreams 上加一列 chat_rounds（0=提供了没点，N=聊了几轮）。
-    //    我没有替你加——那属于「改记录行为」，不在这一阶段里。
-    chat_open_rate: null,
+    // 现在算得出来了：dreams.chat_rounds 记着「提供了没点=0 / 聊了几轮=N」。
+    // 分母只算【提供过对话入口】的梦（chat_rounds 非 NULL），美梦不参与。
+    chat_open_rate: chatOffered ? chatOpened / chatOffered : null,
     avg_revises: revises.length ? revises.reduce((a, b) => a + b, 0) / revises.length : null,
     top_motifs: JSON.stringify(top),
     updated_at: Date.now(),

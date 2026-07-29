@@ -60,7 +60,11 @@ CREATE TABLE IF NOT EXISTS dreams (
   saved_at      INTEGER,
   -- 梦与梦之间的关系（画廊要用）：
   series        TEXT,      -- 同一个梦的多张叠成一摞（噩梦图 + 解法图 = 一摞）
-  morph_from_id TEXT       -- 解法图指向它的噩梦首帧，用来重放「噩梦→解法」蜕变
+  morph_from_id TEXT,      -- 解法图指向它的噩梦首帧，用来重放「噩梦→解法」蜕变
+  -- 噩梦对话的完整记录。属于【梦的内容】，所以只存在这张表里，
+  -- 跟着 user_id、跟着删除一起消失。metrics 表一个字都不许有。
+  chat_json     TEXT,      -- [{role,content},...] 整段对话
+  chat_rounds   INTEGER    -- 用户说了几轮。0 = 提供了对话但没点开（chat_open_rate 就靠这个）
 );
 CREATE INDEX IF NOT EXISTS idx_dreams_user ON dreams(user_id, created_at DESC);
 
@@ -98,6 +102,8 @@ const ADDED_COLUMNS = [
   ["dreams", "saved_at", "INTEGER"],
   ["dreams", "series", "TEXT"],
   ["dreams", "morph_from_id", "TEXT"],
+  ["dreams", "chat_json", "TEXT"],
+  ["dreams", "chat_rounds", "INTEGER"],
   ["metrics", "has_colour", "INTEGER"],
 ];
 
@@ -106,6 +112,7 @@ export const METRICS_FORBIDDEN = [
   "user_id", "guest_id", "uid",
   "raw_text", "dream", "text", "scene", "entities", "setting", "form_json",
   "tags", "opener", "echo", "layout", "sketch", "sketch_json", "image_path",
+  "chat", "chat_json", "reply", "history", "transcript",
 ];
 
 let db = null;
@@ -249,14 +256,14 @@ export function removeImage(relPath) {
  * has_colour 要存，因为以后要查「用了彩笔的梦是不是更少被重做」。
  */
 export function insertDream({ userId, rawText, form, scene, image, seed, style, tags,
-                              sketchJson, layout, hasColour, embedding, series, morphFromId }) {
+                              sketchJson, layout, hasColour, embedding, series, morphFromId, chat, chatRounds }) {
   const d = openDB();
   ensureUser(userId);
   const id = rid("dream");
   const imagePath = image ? writeImage(id, image) : null;
   d.prepare(`INSERT INTO dreams
-    (id, user_id, created_at, raw_text, form_json, scene, image_path, seed, style, tags, embedding, sketch_json, layout, has_colour, series, morph_from_id)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    (id, user_id, created_at, raw_text, form_json, scene, image_path, seed, style, tags, embedding, sketch_json, layout, has_colour, series, morph_from_id, chat_json, chat_rounds)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     id, userId, nowMs(),
     rawText ?? null,
     form ? JSON.stringify(form) : null,
@@ -271,6 +278,8 @@ export function insertDream({ userId, rawText, form, scene, image, seed, style, 
     hasColour == null ? null : (hasColour ? 1 : 0),
     series ?? null,
     morphFromId ?? null,
+    chat ? (typeof chat === "string" ? chat : JSON.stringify(chat)) : null,
+    Number.isFinite(chatRounds) ? chatRounds : null,
   );
   return getDream(id);
 }

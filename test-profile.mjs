@@ -65,7 +65,21 @@ ok(near(p.approve_rate_softfocus, 0), `softfocus 通过率 0/2=0  实际 ${p.app
 ok(near(p.sketch_rate, 1 / 10), `草图比例 1/10  实际 ${p.sketch_rate}`);
 ok(near(p.colour_rate, 1 / 2), `彩笔比例 1/2（分母只算「知道用没用」的两条）实际 ${p.colour_rate}`);
 ok(near(p.avg_revises, 2 / 8), `平均改图次数 = 总改图2 / 8摞  实际 ${p.avg_revises}`);
-ok(p.chat_open_rate === null, "chat_open_rate 是 null —— 没有任何表记过，不编数字");
+ok(p.chat_open_rate === null, "没有任何梦提供过对话入口时 chat_open_rate 是 null，不编数字");
+
+console.log("\n=== chat_open_rate（分母只算提供过入口的梦）===");
+{
+  const V = "guest_chat1";
+  const c = (o) => S.insertDream({ userId: V, image: JPEG.toString("base64"), form: form(-0.9, 0.8, "黑暗", []), style: "doodle", ...o });
+  c({ chatRounds: 0 });                       // 提供了没点
+  c({ chatRounds: 0 });                       // 提供了没点
+  c({ chatRounds: 3, chat: [{ role: "user", content: "x" }] });   // 点开聊了
+  c({});                                       // 美梦：没提供过，不该进分母
+  const q = P.updateProfile(V);
+  ok(near(q.chat_open_rate, 1 / 3), `3 个提供入口的梦里 1 个点开 → 1/3  实际 ${q.chat_open_rate}`);
+  ok(q.dream_count === 4, "分母是 3 不是 4 —— 没提供过入口的梦不参与");
+  S.deleteUser(V);
+}
 
 console.log("\n=== 情绪基线 ===");
 ok(near(p.avg_valence, (0.8 + 0.6 - 0.9 + 0.2 + 0.5 - 0.5 + 0.1 + 0.0) / 8),

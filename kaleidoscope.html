@@ -456,6 +456,13 @@ nmRetry.style.cssText='align-self:flex-start;margin-top:6px;display:none;font:in
 nmRetry.onclick=()=>{ if(nmPendingText){ nmRetry.style.display='none'; nmSend(nmPendingText, true); } };
 let nmPendingOpener='', nmPendingImg=null;
 // offer 模式：所有噩梦都如实显示 + 提供一个入口；点了才进对话（无代价，故不用 intensity 阈值筛）
+// 提供了对话入口但用户没点 → 记 chat_rounds=0。
+// 没有这个 0，「有多少人点开了对话」就永远算不出来（分母缺失）。
+function markChatNotOpened(){
+  if(!currentDreamId || nmRounds>0) return;
+  try{ fetch('/gallery/'+currentDreamId+'/chat',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({chat:[],chatRounds:0})}); }catch(_){}
+}
 function offerNightmare(opener,imgEl){
   pendingApproveImg=imgEl;   // 噩梦图直接可批准——不点也能收藏
   nmPendingOpener=opener; nmPendingImg=imgEl;
@@ -557,7 +564,10 @@ function nmAdd(role,text){ const d=document.createElement('div'); d.className=(r
 function enterNightmare(opener,imgEl){
   nmMode=true; nmHistory=[{role:'assistant',content:opener}]; nmRounds=0; nmDream=originalDream; nmImgEl=imgEl;
   nmChat.innerHTML='<span class="nm-exit" id="nmExit">'+T('nmExit')+'</span>'; nmChat.style.display='flex';
-  document.getElementById('nmExit').onclick=()=>{ exitNightmare(); pendingApproveImg=nmImgEl; nmSnap=null; if(journey) journey.via='exit'; genStatus.textContent='好的。这张图就这样吧——点「💾 收藏」保留，或重新生成'; };
+  document.getElementById('nmExit').onclick=()=>{ exitNightmare(); pendingApproveImg=nmImgEl; nmSnap=null; if(journey) journey.via='exit';
+    // 聊了几轮但没走到解法，这段对话同样是记录的一部分
+    if(nmDreamId) { try{ fetch('/gallery/'+nmDreamId+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({chat:nmHistory.slice(),chatRounds:nmRounds})}); }catch(_){} } genStatus.textContent='好的。这张图就这样吧——点「💾 收藏」保留，或重新生成'; };
   nmChat.appendChild(nmRetry); nmRetry.style.display='none'; nmPendingText=null;
   nmAdd('assistant',opener);                       // opener 会被 nmAdd 念出来
   // 退出也是一个选择，同样要让人听见
@@ -728,6 +738,8 @@ async function reviseImage(advice, mode){
         sketchJson:(sketch?sketchJSON():null),
         turnsUsed:nmTurnsUsed, imgRound:nmImgRound, intensity:currentIntensity, shakeTier:tierNow,
         dream:originalDream||'', series:currentSeries, morphFromId:(mode==='resolve'?nmDreamId:null),
+        // 整段对话跟着解法图入库 —— 它是这张图【怎么来的】的唯一记录
+        chat:(mode==='resolve'?nmHistory.slice():null), chatRounds:(mode==='resolve'?nmRounds:null),
         // 解法链的第2、3步：把前面已经做过的改动一起送去，免得重复要求同一件事
         priorEdits:(mode==='resolve'?reviseHistory.map(h=>h.advice).filter(Boolean):[])})});
     const data=await r.json();
@@ -1132,6 +1144,7 @@ async function saveCurrent(){
     if(!r.ok) throw new Error(d.error||'收藏失败');
     await loadGallery();
     if(approving){ hideOffer(); closeJourney('approved'); }
+    if(nmOffer.style.display!=='none' || (nmDreamId && nmRounds===0)) markChatNotOpened();
     genStatus.textContent = approving ? T('stSaved') : T('stSavedOnly');
   }catch(e){ genStatus.textContent='收藏失败：'+e.message; }
 }
