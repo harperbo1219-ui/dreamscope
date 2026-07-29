@@ -5,7 +5,7 @@ import OpenAI from "openai";
 import { initDreamForm, extractDream, routeDream } from "./dream-form.js";
 // 图片格式嗅探独立成模块：storage.js 也要用，放这里会循环依赖
 import { sniffImage, dataURL } from "./imgtype.js";
-import { updateProfile } from "./profile.js";
+import { updateProfile, getProfile, saveReflection, reflectionStale } from "./profile.js";
 import { openDB, ensureUser, insertDream, getDream, listSaved, markSaved, ownsDream,
          readImage, deleteDream, deleteUser, purgeUnsaved } from "./storage.js";
 export { sniffImage, dataURL };   // 转出去，测试与既有引用不受影响
@@ -1173,6 +1173,103 @@ app.post("/verify-edit", (req, res) => {
   if (!before || !after || !instruction) return res.status(400).json({ error: "缺少前后图或指令" });
   verifyEditInBackground(before, after, instruction, { imgRound: Number(imgRound) || 1, tier, warmth, intensity });
   res.json({ queued: true });   // 立刻返回，不让前端等
+});
+
+
+// ---------- 反思页：数据 + 一段模型写的观察 ----------
+// 定调：这是镜子，不是成绩单。梦不是技能，人不会「梦得越来越好」。
+// 所以这里【没有】情绪评分、没有趋势箭头、没有和别人比较、没有连续天数、没有建议。
+// 噩梦对话定过的原则全部继承：不诊断、不说教、不评判。
+
+// ⚠️ 只吃 profiles 里的聚合数据，【一个字的梦境原文都不进 prompt】。
+async function writeReflection(profile) {
+  let motifs = [];
+  try { motifs = JSON.parse(profile.top_motifs || "[]"); } catch { motifs = []; }
+  const days = Math.max(1, Math.round((profile.last_dream_at - profile.first_dream_at) / 86400000));
+  // 【不喂次数】把 (4次) 这种写进 facts，模型就会把数字抄进正文，而规格明确说不要提数字。
+  // 改成只给【顺序】和【是地点还是角色】—— 前者足够表达「常常」，后者让观察有内容。
+  const places = motifs.filter(m => m.kind === "setting").map(m => m.text);
+  const beings = motifs.filter(m => m.kind !== "setting").map(m => m.text);
+  const facts = [
+    `记录跨度：${days > 60 ? "好几个月" : days > 21 ? "几周" : "最近这些天"}`,
+    places.length ? `反复出现的地点，从最常到较少：${places.join("、")}` : "",
+    beings.length ? `反复出现的人或生物，从最常到较少：${beings.join("、")}` : "",
+    (places.length && !beings.length) ? "梦里几乎只有场景，很少出现具体的角色" : "",
+    (beings.length && !places.length) ? "梦里的地点很少说得清楚" : "",
+    profile.sketch_rate > 0.3 ? "经常会动手画几笔来说明画面" : "",
+    profile.colour_rate > 0.3 ? "画的时候用过彩色的笔" : "",
+    profile.avg_revises > 0.5 ? "画出来之后常常还会再改" : "",
+  ].filter(Boolean).join("；");
+
+  const system = `你在为一个人回顾他自己记录的梦。
+
+只做观察，不做解释。
+- 可以说：你的梦常常发生在水边，而且你多数时候在看，很少在动。
+- 不可以说：这说明你在逃避 / 你可能压力很大 / 建议你...
+
+不诊断、不建议、不安慰、不预测。
+不要用「成长」「进步」「改善」「越来越」这类暗示好坏的词。
+绝对不要出现任何数字或数量词（包括「两次」「多次」「好几个」「一半」这类）。
+不要罗列清单，要写成连贯的观察句。
+3-4 句话，用第二人称。语气平静，不热情也不冷淡。
+
+严格返回 JSON：{"text":"你的观察"}`;
+  // 出来之后再守一道：模型偶尔会把数字或「成长/进步」这类词写进去。
+  // 这一页的定调是镜子不是成绩单，所以踩线就带着具体理由重来一次。
+  const BAD = /[0-9０-９]|[一二三四五六七八九十两]次|多次|好几|一半|成长|进步|改善|越来越|明显|建议|应该|说明你|可能是因为/;
+  let text = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: facts },
+        ...(attempt ? [{ role: "assistant", content: text },
+          { role: "user", content: "这段里出现了数字、数量词，或者暗示好坏 / 给建议的说法。请重写：只做观察，不出现任何数字或数量词，不评判、不建议。" }] : []),
+      ],
+      response_format: { type: "json_object" }, temperature: 0.6,
+    });
+    text = String(JSON.parse(r.choices[0].message.content).text || "").trim();
+    if (!BAD.test(text)) return text;
+    console.log(`反思文字踩线，重写一次：${text.slice(0, 40)}…`);
+  }
+  return BAD.test(text) ? "" : text;   // 两次都踩线就宁可不显示 —— 空白好过一句评判
+}
+
+app.get("/reflect", async (req, res) => {
+  try {
+    if (!req.guestId) return res.json({ profile: null, dreams: [], reflection: "" });
+    updateProfile(req.guestId);                       // 保证是最新的
+    const profile = getProfile(req.guestId);
+    if (!profile) return res.json({ profile: null, dreams: [], reflection: "" });
+
+    const rows = openDB().prepare(`SELECT id, created_at, form_json, style, saved_at, series, morph_from_id,
+                                          layout, has_colour, scene
+                                   FROM dreams WHERE user_id = ? ORDER BY created_at ASC`).all(req.guestId);
+    const dreams = rows.map(r => {
+      let f = null; try { f = r.form_json ? JSON.parse(r.form_json) : null; } catch {}
+      return {
+        id: r.id, at: r.created_at, img: `/image/${r.id}`,
+        valence: f?.valence ?? null, intensity: f?.intensity ?? null,
+        setting: f?.setting || "", entities: (f?.entities || []).map(e => e.name),
+        style: r.style, saved: r.saved_at != null, series: r.series,
+        morphFrom: r.morph_from_id ? `/image/${r.morph_from_id}` : null,
+      };
+    });
+
+    // 缓存：少于 5 个梦不生成；数量变化 >3 才重算
+    let reflection = profile.reflection_text || "";
+    if (reflectionStale(profile)) {
+      try {
+        reflection = await writeReflection(profile);
+        saveReflection(req.guestId, reflection, profile.dream_count);
+      } catch (e) { console.error("反思文字生成失败（不影响页面）:", e.message); }
+    }
+    res.json({ profile, dreams, reflection });
+  } catch (err) {
+    console.error("反思页失败:", err.message);
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // ---------- 让梦动起来：图 → 5秒动画（异步任务制，供应商可插拔）----------

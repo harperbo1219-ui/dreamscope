@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>DreamScope · 你记录过的梦</title>
+<style>
+  :root{ --bg:#f4f3ef; --ink:#23242a; --dim:#8b8b93; --line:#e2e0d9; --card:#fff; }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.7 system-ui,-apple-system,"PingFang SC","Helvetica Neue",sans-serif;}
+  .wrap{max-width:1000px;margin:0 auto;padding:40px 24px 80px}
+  h1{font-size:20px;font-weight:600;letter-spacing:.12em;margin:0 0 4px}
+  h2{font-size:14px;font-weight:600;color:var(--dim);letter-spacing:.08em;margin:44px 0 14px}
+  a{color:inherit}
+  .back{font-size:13px;color:var(--dim);text-decoration:none}
+  .back:hover{color:var(--ink)}
+  .sub{color:var(--dim);font-size:13px;margin:0 0 8px}
+
+  /* 1 情绪色带 */
+  .band{display:flex;gap:2px;height:56px;border-radius:8px;overflow:hidden;background:var(--line)}
+  .band i{flex:1 1 0;min-width:3px;cursor:pointer;transition:transform .12s;display:block}
+  .band i:hover{transform:scaleY(1.14)}
+
+  /* 2 意象 */
+  .motif{display:flex;align-items:baseline;gap:14px;padding:9px 12px;border-radius:8px;cursor:pointer}
+  .motif:hover{background:#fff}
+  .motif.on{background:#fff;box-shadow:inset 0 0 0 1px var(--line)}
+  .motif b{font-weight:600;font-size:16px;min-width:5em}
+  .motif span{color:var(--dim);font-size:13px}
+
+  /* 3 马赛克 */
+  .mosaic{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+  .cell{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--line);cursor:pointer}
+  .cell img{width:100%;height:100%;object-fit:cover;display:block}
+  .cell.faded{opacity:.18}
+  .cell .un{position:absolute;left:5px;top:5px;font-size:10px;background:#0007;color:#fff;padding:1px 5px;border-radius:4px}
+
+  /* 4 时间线 */
+  .tl{display:flex;flex-wrap:wrap;gap:3px}
+  .tl i{width:13px;height:13px;border-radius:3px;background:#e7e5de;display:block}
+  .tl i.has{background:var(--ink)}
+  .tl i.m{background:#cfcdc5}
+
+  /* 5 修订过程 */
+  .strip{display:flex;gap:10px;align-items:center;overflow-x:auto;padding-bottom:6px}
+  .strip figure{margin:0;flex:0 0 auto;text-align:center}
+  .strip img{width:130px;height:130px;object-fit:cover;border-radius:8px;display:block}
+  .strip figcaption{font-size:11px;color:var(--dim);margin-top:5px}
+  .arrow{color:var(--dim);flex:0 0 auto}
+
+  /* 6 反思 */
+  .reflect{background:var(--card);border-radius:12px;padding:22px 24px;font-size:16px;line-height:1.9}
+
+  /* 7 注册入口 */
+  .save{margin-top:56px;padding:20px 22px;border:1px dashed var(--line);border-radius:12px;color:var(--dim);font-size:14px}
+  .save button{margin-top:10px;font:inherit;padding:8px 18px;border-radius:999px;border:1px solid var(--ink);
+    background:transparent;color:var(--ink);cursor:pointer}
+
+  dialog{border:none;border-radius:14px;padding:0;max-width:min(92vw,760px);background:var(--card)}
+  dialog::backdrop{background:#0008}
+  .dlg{padding:22px 24px}
+  .dlg h3{margin:0 0 4px;font-size:16px}
+  .empty{color:var(--dim);padding:24px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/kaleidoscope.html">← 回到装置</a>
+  <h1>你记录过的梦</h1>
+  <p class="sub" id="span"></p>
+
+  <div id="body" style="display:none">
+    <h2>情绪色带</h2>
+    <p class="sub">每一格是一个梦，按时间排列。颜色偏冷或偏暖来自梦本身的情绪，浓淡来自它的强度。</p>
+    <div class="band" id="band"></div>
+
+    <h2>反复出现的意象</h2>
+    <div id="motifs"></div>
+
+    <h2>全部作品</h2>
+    <div class="mosaic" id="mosaic"></div>
+
+    <h2>时间线</h2>
+    <p class="sub">有梦的日子是深色。空白的日子就是空白。</p>
+    <div class="tl" id="tl"></div>
+
+    <h2 id="reflectH" style="display:none">一段观察</h2>
+    <div class="reflect" id="reflect" style="display:none"></div>
+
+    <div class="save" id="save"></div>
+  </div>
+  <div class="empty" id="empty">还没有记录过梦。<a href="/kaleidoscope.html">去说一个</a>。</div>
+</div>
+
+<dialog id="dlg"><div class="dlg" id="dlgBody"></div></dialog>
+
+<script>
+// guest 身份和主页面共用同一个 key
+const guestId = localStorage.getItem('ds_guest') || '';
+const _f = window.fetch.bind(window);
+window.fetch = (u, i = {}) => {
+  const h = new Headers(i.headers || {}); if (guestId) h.set('X-Guest-Id', guestId);
+  return _f(u, { ...i, headers: h });
+};
+
+const $ = id => document.getElementById(id);
+const day = t => new Date(t).toISOString().slice(0, 10);
+const fmt = t => new Date(t).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' });
+function ago(t){
+  const d = Math.floor((Date.now() - t) / 86400000);
+  if (d <= 0) return '今天';
+  if (d === 1) return '昨天';
+  if (d < 14) return d + ' 天前';
+  if (d < 60) return Math.round(d / 7) + ' 周前';
+  return Math.round(d / 30) + ' 个月前';
+}
+// 情绪 → 颜色：色相由 valence 决定（负=冷，正=暖），饱和度由 intensity 决定。
+// 刻意【不显示任何数值】—— 数字看起来客观，其实是判断。
+function mood(v, i){
+  if (v == null) return '#d8d6cf';
+  // 只在【冷】和【暖】两端取色，中间靠饱和度趋近灰 —— 刻意绕开绿色：
+  // 绿色带着「健康 / 良好」的文化暗示，那就是一种评判，这一页不做评判。
+  const hue = v >= 0 ? 38 : 212;                       // 暖琥珀 / 冷蓝，没有中间色相
+  const sat = (8 + Math.abs(v) * 52) * (0.55 + 0.45 * (i == null ? 0.4 : i));
+  return `hsl(${hue} ${sat.toFixed(0)}% ${(70 - Math.abs(v) * 8).toFixed(0)}%)`;
+}
+
+let DATA = { dreams: [], profile: null, reflection: '' };
+let filter = null;                                   // 选中的意象
+
+(async function main(){
+  let d;
+  try { d = await (await fetch('/reflect')).json(); }
+  catch (e) { $('empty').textContent = '读取失败：' + e.message; return; }
+  DATA = d;
+  if (!d.dreams || !d.dreams.length) return;
+  $('empty').style.display = 'none';
+  $('body').style.display = '';
+
+  const p = d.profile;
+  $('span').textContent = `${p.dream_count} 个梦 · 从 ${fmt(p.first_dream_at)} 到 ${fmt(p.last_dream_at)}`;
+
+  drawBand(); drawMotifs(); drawMosaic(); drawTimeline();
+
+  if (d.reflection) { $('reflectH').style.display = ''; $('reflect').style.display = ''; $('reflect').textContent = d.reflection; }
+
+  // 7 · 注册入口：说实话——他确实积累了东西，也确实会丢
+  $('save').innerHTML = `你已经记录了 ${p.dream_count} 个梦。这些数据存在这台设备上，清除浏览器数据就会消失。
+    <br><button id="bSave">保存下来</button>`;
+  $('bSave').onclick = () => alert('账号功能还没做。现在能做的：不要清除这个浏览器的网站数据。');
+})();
+
+// 1 · 情绪色带
+function drawBand(){
+  $('band').innerHTML = '';
+  for (const x of DATA.dreams) {
+    const el = document.createElement('i');
+    el.style.background = mood(x.valence, x.intensity);
+    el.title = fmt(x.at) + (x.setting && x.setting !== 'unclear' ? ' · ' + x.setting : '');
+    el.onclick = () => openDream(x);
+    $('band').appendChild(el);
+  }
+}
+
+// 2 · 反复出现的意象（陈述句，不用形容词）
+function drawMotifs(){
+  let m = []; try { m = JSON.parse(DATA.profile.top_motifs || '[]'); } catch {}
+  if (!m.length) { $('motifs').innerHTML = '<p class="sub">还没有反复出现的意象。</p>'; return; }
+  $('motifs').innerHTML = '';
+  for (const x of m) {
+    const el = document.createElement('div');
+    el.className = 'motif' + (filter === x.text ? ' on' : '');
+    el.innerHTML = `<b></b><span>出现过 ${x.count} 次</span><span>最近一次 ${ago(x.last_at)}</span>`;
+    el.querySelector('b').textContent = x.text;
+    el.onclick = () => { filter = (filter === x.text) ? null : x.text; drawMotifs(); drawMosaic(); };
+    $('motifs').appendChild(el);
+  }
+}
+const hasMotif = (x, t) => !t || x.setting === t || (x.entities || []).includes(t);
+
+// 3 · 全部作品
+function drawMosaic(){
+  $('mosaic').innerHTML = '';
+  for (const x of [...DATA.dreams].reverse()) {
+    const c = document.createElement('div');
+    c.className = 'cell' + (hasMotif(x, filter) ? '' : ' faded');
+    c.innerHTML = `<img loading="lazy" src="${x.img}" alt="">` + (x.saved ? '' : '<span class="un">未收藏</span>');
+    c.onclick = () => openDream(x);
+    $('mosaic').appendChild(c);
+  }
+}
+
+// 4 · 时间线：空白的日子留白，不标「断更」
+function drawTimeline(){
+  const has = new Set(DATA.dreams.map(x => day(x.at)));
+  const start = new Date(DATA.profile.first_dream_at), end = new Date();
+  const out = [];
+  for (let t = new Date(start.getFullYear(), start.getMonth(), start.getDate()); t <= end; t.setDate(t.getDate() + 1)) {
+    const k = t.toISOString().slice(0, 10);
+    out.push(`<i class="${has.has(k) ? 'has' : (t.getDate() === 1 ? 'm' : '')}" title="${k}"></i>`);
+  }
+  $('tl').innerHTML = out.join('');
+}
+
+// 5 · 单个梦 + 它的修订过程
+function openDream(x){
+  const series = DATA.dreams.filter(y => y.series && y.series === x.series);
+  const steps = series.length > 1 ? series : [x];
+  const strip = steps.map((s, i) => `
+    ${i ? '<span class="arrow">→</span>' : ''}
+    <figure><img src="${s.img}" alt=""><figcaption>${i === 0 ? '原图' : '第 ' + i + ' 次'}</figcaption></figure>`).join('');
+  const morph = x.morphFrom ? `<figure><img src="${x.morphFrom}" alt=""><figcaption>噩梦首帧</figcaption></figure><span class="arrow">→</span>` : '';
+  $('dlgBody').innerHTML = `
+    <h3>${fmt(x.at)}</h3>
+    <p class="sub">${[x.setting && x.setting !== 'unclear' ? x.setting : '', (x.entities || []).join('、'), x.style].filter(Boolean).join(' · ')}</p>
+    <div class="strip">${morph}${strip}</div>
+    <p class="sub" style="margin-top:14px">${steps.length > 1 ? '这个梦被改过 ' + (steps.length - 1) + ' 次。' : ''}</p>`;
+  $('dlg').showModal();
+}
+$('dlg').addEventListener('click', e => { if (e.target.id === 'dlg') $('dlg').close(); });
+</script>
+</body>
+</html>

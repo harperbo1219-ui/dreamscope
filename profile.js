@@ -28,7 +28,10 @@ CREATE TABLE IF NOT EXISTS profiles (
   chat_open_rate         REAL,
   avg_revises            REAL,
   top_motifs             TEXT,
-  updated_at             INTEGER
+  updated_at             INTEGER,
+  -- 反思文字缓存：不要每次打开页面都生成。梦的数量变化超过 3 个才重算。
+  reflection_text        TEXT,
+  reflection_at_count    INTEGER
 );
 `;
 
@@ -129,6 +132,8 @@ export function computeProfile(userId) {
   };
 }
 
+// 注意：reflection_* 不在这里 —— updateProfile 是整行 REPLACE，
+// 若把它们列进来会在每次 session 结束时被 null 冲掉。改成单独写。
 const COLS = ["user_id","dream_count","first_dream_at","last_dream_at","avg_valence","avg_intensity",
   "approve_rate_geometric","approve_rate_doodle","approve_rate_softfocus","sketch_rate","colour_rate",
   "chat_open_rate","avg_revises","top_motifs","updated_at"];
@@ -138,9 +143,22 @@ export function updateProfile(userId) {
   const p = computeProfile(userId);
   if (!p) return null;
   const d = openDB();
+  const prev = getProfile(userId);          // 整行 REPLACE 会冲掉缓存的反思文字，先留住
   d.prepare(`INSERT OR REPLACE INTO profiles (${COLS.join(",")}) VALUES (${COLS.map(() => "?").join(",")})`)
     .run(...COLS.map(c => p[c] ?? null));
-  return p;
+  if (prev && prev.reflection_text) saveReflection(userId, prev.reflection_text, prev.reflection_at_count);
+  return { ...p, reflection_text: prev?.reflection_text ?? null, reflection_at_count: prev?.reflection_at_count ?? null };
+}
+/** 反思文字单独写，不参与 updateProfile 的整行替换 */
+export function saveReflection(userId, text, atCount) {
+  openDB().prepare("UPDATE profiles SET reflection_text = ?, reflection_at_count = ? WHERE user_id = ?")
+    .run(text ?? null, Number.isFinite(atCount) ? atCount : null, userId);
+}
+/** 少于 5 个梦不生成；数量相对上次生成时变化 >3 才重算 */
+export function reflectionStale(profile) {
+  if (!profile || (profile.dream_count || 0) < 5) return false;
+  if (!profile.reflection_text) return true;
+  return Math.abs((profile.dream_count || 0) - (profile.reflection_at_count || 0)) > 3;
 }
 export const getProfile = (userId) =>
   openDB().prepare("SELECT * FROM profiles WHERE user_id = ?").get(userId) || null;
