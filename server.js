@@ -1062,9 +1062,21 @@ app.post("/nightmare-chat", async (req, res) => {
       else messages.push({ role: "user", content: [{ type: "text", text: "这是我此刻看到的画。" }, block] });
     }
     const t0 = Date.now();
-    const r = await client.chat.completions.create({
-      model: "gpt-4o-mini", messages, response_format: { type: "json_object" }, temperature: 0.7,
-    });
+    // 【实测】这家文字供应商会间歇性掉连接（Connection error）。发生在噩梦对话里
+    // 尤其伤：用户正在讲一件难讲的事，却收到一句「走神了」。所以这里自己重试两次。
+    let r = null, lastErr = null;
+    for (let attempt = 0; attempt < 3 && !r; attempt++) {
+      try {
+        r = await client.chat.completions.create({
+          model: "gpt-4o-mini", messages, response_format: { type: "json_object" }, temperature: 0.7,
+        });
+      } catch (e) {
+        lastErr = e;
+        console.error(`噩梦对话第${attempt + 1}次失败(${e.message})${attempt < 2 ? "，重试" : ""}`);
+        if (attempt < 2) await new Promise(x => setTimeout(x, 800 * (attempt + 1)));
+      }
+    }
+    if (!r) throw lastErr;
     const out = JSON.parse(r.choices[0].message.content);
     logLatency("chat", req.body?.sid || null, { t_llm: Date.now() - t0, b_img: bytesOf(image) },
       { saw_image: !!image, had_note: !!imageNote, round: history.filter(m => m.role === "user").length, resolved: !!out.resolved });

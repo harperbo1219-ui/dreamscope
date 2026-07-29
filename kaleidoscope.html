@@ -234,6 +234,7 @@ let currentEntities=[], currentLang='zh', currentSetting='';   // 梦里说的�
 let currentIntensity=null;              // 梦有多重：resolve 时越重越不容易一步到暖
 let nmTurnsUsed=0, nmImgRound=0;        // 用户投入：聊满几轮 / 这是第几次解法改图（0=还没进解法链）
 let nmSeenImg=null, nmImageNote='';
+let nmPendingText=null;   // 发失败的那句话，重试时用
 let nmDreamId=null;                     // 噩梦原图在服务端的行 id —— 解法图用它接蜕变关系     // 向导上次看的是哪张图 + 它自己记下的画面笔记（跨轮的视觉记忆）
 // 画廊摘要：只取文字/标签/日期喂给「回声」，绝不带缩略图（省流量、也无需图）
 // 摘要带上 setting/entities（temperature 0 提取的稳定锚点）；旧数据没有就留空，不报错
@@ -447,6 +448,11 @@ function closeJourney(outcome){
 
 // ----- 噩梦对话：AI引导，结局必须由 user 自己说出来；解法图 = 在噩梦原图上 revise -----
 const nmChat=document.getElementById('nmChat'), echoEl=document.getElementById('echo'), nmOffer=document.getElementById('nmOffer');
+// 掉线重试按钮：常驻在对话框底部，平时隐藏
+const nmRetry=document.createElement('button');
+nmRetry.textContent='↻ 重试刚才那句';
+nmRetry.style.cssText='align-self:flex-start;margin-top:6px;display:none;font:inherit;padding:6px 14px;border-radius:999px;border:1px solid #888;background:transparent;color:inherit;cursor:pointer';
+nmRetry.onclick=()=>{ if(nmPendingText){ nmRetry.style.display='none'; nmSend(nmPendingText, true); } };
 let nmPendingOpener='', nmPendingImg=null;
 // offer 模式：所有噩梦都如实显示 + 提供一个入口；点了才进对话（无代价，故不用 intensity 阈值筛）
 function offerNightmare(opener,imgEl){
@@ -477,24 +483,55 @@ function loadVoices(){ ttsVoices=speechSynthesis.getVoices()||[]; }
 loadVoices(); speechSynthesis.onvoiceschanged=loadVoices;
 function pickVoice(lang){
   const want=(lang==='en')?'en':'zh';
+  // 装了「增强/高级」版就优先用它 —— 同名但音质是另一个档次。
+  // 系统设置 > 辅助功能 > 朗读内容 > 系统声音 > 管理声音 里可以下载。
+  const enhanced=ttsVoices.find(v=>v.lang.toLowerCase().startsWith(want)
+    && /enhanced|premium|增强|高级/i.test(v.name));
+  if(enhanced) return enhanced;
   for(const name of VOICE_PREF[want]){
     const v=ttsVoices.find(v=>v.name===name || v.name.startsWith(name+' '));
     if(v) return v;
   }
   return ttsVoices.find(v=>v.lang.toLowerCase().startsWith(want)) || null;   // 换机器时的兜底
 }
-function shutUp(){ try{ speechSynthesis.cancel(); }catch(_){} ttsSpeaking=false; }
+function shutUp(){ ttsQueue=[]; try{ speechSynthesis.cancel(); }catch(_){} ttsSpeaking=false; }
+
+// 一口气念完一整段，是机器人感最大的来源：没有断句、没有起伏、语速恒定。
+// 改成【按句子切开、逐句念】，每句之间有自然停顿，并给每句一点点随机的
+// 语速与音高偏移 —— 人说话本来就不会两句一模一样。
+// 这不能把紧凑版音色变成真人，但能去掉一多半的「念稿感」。
+let ttsQueue=[];
+function splitSentences(text){
+  return String(text)
+    .replace(/[🌙🗣✨💫💥〰️🔮✓✦]/g,'')          // 表情符号会被念成一串怪音
+    .split(/(?<=[。！？!?；;…])|(?<=[，,](?=.{6,}))/)  // 句末必断；逗号只在后面还长时才断
+    .map(t=>t.trim()).filter(t=>t.length>0);
+}
+function speakNext(){
+  if(!ttsQueue.length){ ttsSpeaking=false; return; }
+  if(recording){ ttsQueue=[]; ttsSpeaking=false; return; }   // 用户开口了就让位
+  const {text,lang,i,n}=ttsQueue.shift();
+  const u=new SpeechSynthesisUtterance(text);
+  const v=pickVoice(lang);
+  if(v){ u.voice=v; u.lang=v.lang; } else u.lang=(lang==='en')?'en-US':'zh-CN';
+  // 起伏：开头略慢略高，收尾略慢略低——像一句话真的被说完了，而不是被截断
+  const isLast=(i===n-1), isFirst=(i===0);
+  u.rate  = 0.90 + (isFirst?-0.02:0) + (isLast?-0.04:0) + (Math.random()*0.05-0.025);
+  u.pitch = 1.00 + (isLast?-0.06:0) + (Math.random()*0.06-0.03);
+  u.onend=()=>setTimeout(speakNext, isLast?0:170);   // 句间留一口气
+  u.onerror=()=>setTimeout(speakNext,120);
+  try{ speechSynthesis.speak(u); }catch(_){ speakNext(); }
+}
 function speak(text, lang){
   if(!ttsOn || !text || typeof speechSynthesis==='undefined') return;
   if(recording) return;              // 用户正在说话，不要插嘴（也避免麦克风听见自己）
-  shutUp();                          // 新的一句取消旧的，不排队
-  const u=new SpeechSynthesisUtterance(String(text).slice(0,400));
-  const v=pickVoice(lang||currentLang||'zh');
-  if(v){ u.voice=v; u.lang=v.lang; } else u.lang=(lang==='en')?'en-US':'zh-CN';
-  u.rate=0.94; u.pitch=1.0;          // 略慢一点，配合梦的语气
-  u.onend=()=>{ ttsSpeaking=false; }; u.onerror=()=>{ ttsSpeaking=false; };
+  shutUp();
+  const L=lang||currentLang||'zh';
+  const parts=splitSentences(String(text).slice(0,400));
+  if(!parts.length) return;
+  ttsQueue=parts.map((t,i)=>({text:t,lang:L,i,n:parts.length}));
   ttsSpeaking=true;
-  try{ speechSynthesis.speak(u); }catch(_){ ttsSpeaking=false; }
+  speakNext();
 }
 
 function nmAdd(role,text){ const d=document.createElement('div'); d.className=(role==='assistant')?'ai':'me'; d.textContent=(role==='assistant'?'🌙 ':'🗣 ')+text; nmChat.appendChild(d); nmChat.scrollTop=1e9;
@@ -504,42 +541,70 @@ function enterNightmare(opener,imgEl){
   nmMode=true; nmHistory=[{role:'assistant',content:opener}]; nmRounds=0; nmDream=originalDream; nmImgEl=imgEl;
   nmChat.innerHTML='<span class="nm-exit" id="nmExit">先不聊了，保留这张噩梦图</span>'; nmChat.style.display='flex';
   document.getElementById('nmExit').onclick=()=>{ exitNightmare(); pendingApproveImg=nmImgEl; nmSnap=null; if(journey) journey.via='exit'; genStatus.textContent='好的。这张图就这样吧——点「💾 收藏」保留，或重新生成'; };
+  nmChat.appendChild(nmRetry); nmRetry.style.display='none'; nmPendingText=null;
   nmAdd('assistant',opener);
   pendingApproveImg=null;   // 门控放在解法图上，噩梦图先只展示
   bGen.textContent='💬 回应';
   genStatus.textContent='这个梦有点吓人——已把它如实画下（左）。聊聊吧，我们一起把它带向一个好结局';
 }
 function exitNightmare(){ nmMode=false; bGen.textContent='✦ 生成并展开'; nmChat.style.display='none'; }
-async function nmSend(text){
-  nmAdd('user',text); nmHistory.push({role:'user',content:text}); nmRounds++;
+async function nmSend(text, isRetry){
+  // 【失败不能吃额度】旧版一进来就 push history + nmRounds++，供应商一掉线：
+  // 1) 这一轮白白算进 5 轮上限 2) 用户的话留在 history 里，下一次发过去就是
+  // user,user,user 没有回复的畸形上下文，模型越答越差。
+  // 现在：先只显示在界面上，成功了才提交进 history 和轮数。
+  if(!isRetry) nmAdd('user',text);
+  nmPendingText=text;
+  const roundNo=nmRounds+1;
   bGen.disabled=true;
   // 成本控制：只在图【变过】的那一轮附图（第一次开口、以及每次 img2img 出新图之后）。
-  // 中间的纯对话轮不传，靠上一轮拿回来的 imageNote 记住它看过什么。
   const imgChanged = !!lastBaseImageURL && lastBaseImageURL!==nmSeenImg;
-  const sid=latStart(imgChanged?'chat_img':'chat_text');   // 送图轮和纯文字轮分开记
+  const sid=latStart(imgChanged?'chat_img':'chat_text');
   const shot = imgChanged ? await downscale(lastBaseImageURL,512) : '';
   latSet('b_chat_upload', shot ? Math.round(shot.length*0.75) : 0);
-  latMark('t_downscale');   // 缩图本身也占观众的时间
-  try{
-    // 45秒超时保护:接力方偶尔挂起,不设超时按钮会永久卡死
+  latMark('t_downscale');
+  // 这一轮要发的历史 = 已确认的历史 + 这句话（不改动 nmHistory 本身）
+  const sendHistory=[...nmHistory,{role:'user',content:text}];
+
+  const attempt=async()=>{
     const r=await fetch('/nightmare-chat',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({dream:nmDream, history:nmHistory, finalRound:nmRounds>=5, echo:currentEcho, language:currentLang, entities:currentEntities,
-        image:shot, imageNote:nmImageNote, sid}),
-      signal:AbortSignal.timeout(45000)});
-    const d=await r.json(); if(!r.ok) throw new Error(d.error||'对话失败');
-    if(imgChanged) nmSeenImg=lastBaseImageURL;          // 看过了，下一轮别再传
-    if(d.imageNote) nmImageNote=d.imageNote;            // 换成新图的笔记
-    nmAdd('assistant',d.reply); nmHistory.push({role:'assistant',content:d.reply});
-    latMark('t_turn'); latEnd({ saw_image:imgChanged, round:nmRounds });   // 用户发出 → 回复显示
+      body:JSON.stringify({dream:nmDream, history:sendHistory, finalRound:roundNo>=5, echo:currentEcho,
+        language:currentLang, entities:currentEntities, image:shot, imageNote:nmImageNote, sid}),
+      signal:AbortSignal.timeout(60000)});
+    const d=await r.json();
+    if(!r.ok) throw new Error(d.error||'对话失败');
+    return d;
+  };
+  let d=null, lastErr=null;
+  for(let i=0;i<2 && !d;i++){                 // 掉线就自动重来一次，用户看不见
+    try{ d=await attempt(); }
+    catch(e){ lastErr=e; if(i===0) await new Promise(r=>setTimeout(r,1200)); }
+  }
+  try{
+    if(!d) throw lastErr||new Error('未知错误');
+    // 到这里才算数：提交历史、消耗轮数
+    nmHistory.push({role:'user',content:text});
+    nmHistory.push({role:'assistant',content:d.reply});
+    nmRounds=roundNo;
+    nmRetry.style.display='none'; nmPendingText=null;
+    if(imgChanged) nmSeenImg=lastBaseImageURL;
+    if(d.imageNote) nmImageNote=d.imageNote;
+    nmAdd('assistant',d.reply);
+    latMark('t_turn'); latEnd({ saw_image:imgChanged, round:nmRounds });
     if(journey){ journey.rounds=nmRounds; if(d.resolved) journey.via = nmRounds>=5 ? 'proposal' : 'user'; }
     if(d.resolved && d.editInstruction){
       exitNightmare();
-      nmTurnsUsed=nmRounds;   // 聊了几轮，决定这次能暖到什么程度
-      genStatus.textContent='✨ 正在把梦引向你说的结局…（约 20 秒）';
-      await reviseImage(d.editInstruction,'resolve');   // 引用噩梦原图（lastBaseImageURL）做转化
+      nmTurnsUsed=nmRounds;
+      genStatus.textContent='✨ 正在把梦引向你说的结局…（约 30 秒）';
+      await reviseImage(d.editInstruction,'resolve');
     }
-  }catch(e){ nmAdd('assistant','（走神了一下…再说一次好吗）'); console.error(e); }
-  finally{ bGen.disabled=false; }
+  }catch(e){
+    // 【说实话】不要再说「走神了」——那让人以为是自己没说清楚，于是一直重说。
+    console.error('噩梦对话失败',e);
+    const why=/timed out|aborted/i.test(e.message)?'等太久了':'连接断了';
+    nmAdd('assistant','（'+why+'，刚才那句没送出去。你的话还在，点下面重试就行——这一轮不算数。）');
+    nmRetry.style.display='';
+  }finally{ bGen.disabled=false; }
 }
 
 async function generateDream(){
