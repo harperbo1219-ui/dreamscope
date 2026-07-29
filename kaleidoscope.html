@@ -16,6 +16,11 @@
   .title{font-size:13px;letter-spacing:.32em;color:var(--mut);text-transform:uppercase}
   .stage-row{display:flex;gap:20px;flex-wrap:wrap;justify-content:center;align-items:flex-start}
   .panel{display:flex;flex-direction:column;align-items:center;gap:9px}
+  /* 蜕变叠加：盖在左格【原来噩梦图的位置】上循环播放「噩梦 → 解法」，
+     直到用户收藏为止。以前这段播在第三格，看的人不会把它和那张噩梦联系起来。 */
+  .shot{position:relative;width:min(82vw,340px);aspect-ratio:1/1}
+  #morphInPlace{position:absolute;inset:0;border-radius:16px;overflow:hidden;display:none;z-index:2}
+  #morphInPlace img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
   .panel canvas{
     width:min(82vw,340px);aspect-ratio:1/1;display:block;
     background:transparent;
@@ -138,7 +143,13 @@
   <div class="nm-chat" id="nmChat"></div>
 
   <div class="stage-row">
-    <div class="panel"><canvas id="gl2"></canvas><div class="cap" data-i18n="capRaw">梦境底图 · 原图</div></div>
+    <div class="panel">
+      <div class="shot">
+        <canvas id="gl2"></canvas>
+        <div id="morphInPlace"><img id="mpBase" alt=""><img id="mpTop" alt=""></div>
+      </div>
+      <div class="cap" id="capLeft" data-i18n="capRaw">梦境底图 · 原图</div>
+    </div>
     <div class="panel"><canvas id="gl"></canvas><div class="cap" data-i18n="capKaleido">万花筒效果</div></div>
     <div class="panel video-panel" id="videoPanel" style="display:none">
       <!-- 不用原生 loop：ended 事件要留给交叉淡化来接管循环 -->
@@ -264,6 +275,33 @@ function showMorph(nightURL, resolveURL){
   clearInterval(morphTimer); morphCycle(); morphTimer=setInterval(morphCycle, 7000);  // 0.9s噩梦+3.5s溶解+2.6s停解法
 }
 morphBox.addEventListener('click',()=>{ clearInterval(morphTimer); morphCycle(); morphTimer=setInterval(morphCycle,7000); });
+
+// ---------- 就地蜕变：盖住那张噩梦图，循环播放「噩梦 → 解法」----------
+// 解法图出来之后，左格不再是一张静止的画，而是这个梦【变化本身】。
+// 一直循环到用户收藏；收藏那一刻叠加撤掉，解法图进入右边的万花筒。
+const mpWrap=document.getElementById('morphInPlace'), mpBase=document.getElementById('mpBase'), mpTop=document.getElementById('mpTop');
+const capLeft=document.getElementById('capLeft');
+let mpTimer=null;
+function mpCycle(){
+  mpTop.style.transition='none'; mpTop.style.opacity='1';                 // 回到噩梦
+  // 不用 rAF：页面在后台会被冻结，溶解就永远启动不了
+  setTimeout(()=>{
+    mpTop.style.transition='opacity 3.5s ease-in-out';
+    setTimeout(()=>{ mpTop.style.opacity='0'; }, 900);                    // 停 0.9s 再开始溶解
+  }, 60);
+}
+function showMorphInPlace(nightURL, resolveURL){
+  mpBase.src=resolveURL; mpTop.src=nightURL;
+  mpWrap.style.display='block';
+  capLeft.textContent=T('capMorph');
+  clearInterval(mpTimer); mpCycle(); mpTimer=setInterval(mpCycle, 7000);  // 0.9 噩梦 + 3.5 溶解 + 2.6 停在解法
+}
+function hideMorphInPlace(){
+  clearInterval(mpTimer); mpTimer=null;
+  mpWrap.style.display='none';
+  capLeft.textContent=T('capRaw');
+}
+mpWrap.addEventListener('click',()=>{ clearInterval(mpTimer); mpCycle(); mpTimer=setInterval(mpCycle,7000); });
 
 // 循环接缝的交叉淡化：免费的智谱只支持首帧，尾帧回不到起点；临近结尾淡出、回零后淡入，把跳变藏进一次呼吸里
 dreamVideo.style.transition='opacity .45s';
@@ -646,7 +684,7 @@ async function generateDream(){
   if(nmMode){ dreamEl.value=''; nmSend(dream); return; }   // 噩梦模式：输入框=对话
   if(continuing && lastBaseImageURL){ reviseImage(dream, 'continue'); return; }   // 继续模式：生成=在旧图上编辑
   closeJourney('abandoned');   // 开新梦 = 上一个未收藏的旅程到此为止
-  hideOffer();
+  hideOffer(); hideMorphInPlace();
   const sid=latStart('generate');            // 观众的时钟从这里开始走
   const sketch = sketchInked ? sketchEl.toDataURL('image/png') : '';   // 画了才送，没画就当没这回事
   latSet('b_sketch_upload', sketch ? Math.round(sketch.length*0.75) : 0);
@@ -782,8 +820,9 @@ async function reviseImage(advice, mode){
       else if(mode==='resolve'){
         reviseCount++; if(journey) journey.revises=reviseCount;   // 解法改图也吃 ≤3 次 img2img 的预算
         const tierTip={loosen:'暗色刚开始松动',lighten:'天将亮',warm:'乌云散开'}[data.resolveTier]||'';
-        genStatus.textContent='✨ 解法梦境已生成（第 '+nmImgRound+'/3 步'+(tierTip?'·'+tierTip:'')+'），右侧正在播放蜕变 — 点「💾 收藏」批准存为同一系列'+(nmImgRound<3?'，或再说一句让它走得更远':'');
-        if(nmFullImg){ showMorph(nmFullImg, data.image); if(journey) journey.morph=true; }   // 第三格自动播「噩梦→解法」溶解
+        genStatus.textContent=T('stMorphing')+(nmImgRound<3?'':'');
+        // 就地播：盖住左格那张噩梦，循环到收藏为止
+        if(nmFullImg){ showMorphInPlace(nmFullImg, data.image); if(journey) journey.morph=true; }
       }
       else if(mode==='shake'){
         genStatus.textContent=['〰️ 涟漪过后的样子','💫 摇过之后的样子','💥 摇散重组后的样子'][tierNow]+' — 满意点「💾 收藏」，或再摇一次';
@@ -1134,6 +1173,7 @@ async function saveCurrent(){
   if(!lastBaseImageURL){ genStatus.textContent=T('stNoBase'); return; }
   const approving = !!pendingApproveImg;
   if(approving){
+    hideMorphInPlace();      // 蜕变放到这里为止；解法图从这一刻起进入万花筒
     const tM=performance.now(); latStart('morph');
     stageK.setImage(pendingApproveImg); pendingApproveImg=null; reviseCount=0; continuing=false; shareImg(lastBaseImageURL);
     latMark('t_morph', tM); latEnd();     // 批准 → 万花筒展开（右格从空白到有画面）
