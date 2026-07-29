@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>DreamScope · 图片万花筒（路 B）</title>
+<title data-i18n="title">DreamScope · 图片万花筒</title>
 <style>
   :root{ --bg:#0d0e14; --panel:#15171f; --line:#262a36; --ink:#e9e7df; --mut:#8b8f9e; --accent:#b9a3ff; }
   *{box-sizing:border-box}
@@ -103,18 +103,18 @@
   <div class="title">DreamScope · Image Kaleidoscope</div>
 
   <div class="gen-bar">
-    <textarea id="dream" placeholder="描述你的梦…例如：黄昏的海边，一只猫坐在旧木船上看星星"></textarea>
-    <button id="bMic" title="点一下开始说，再点一下停止">🎤 说</button>
-    <button id="bSketch" title="画几笔告诉它「东西在哪、多大」——这是语言说不清的">✏️ 画几笔</button>
-    <button id="bGen">✦ 生成并展开</button>
+    <textarea id="dream" data-i18n-ph="dreamPh" placeholder="描述你的梦…例如：黄昏的海边，一只猫坐在旧木船上看星星"></textarea>
+    <button id="bMic" title="点一下开始说，再点一下停止"  data-i18n="btnMic">🎤 说</button>
+    <button id="bSketch" title="画几笔告诉它「东西在哪、多大」——这是语言说不清的" data-i18n="btnSketch">✏️ 画几笔</button>
+    <button id="bGen" data-i18n="btnGen">✦ 生成并展开</button>
   </div>
 
   <div class="style-bar" id="styleBar">
     <span class="lab">画风</span>
-    <button class="style-chip" data-style="" title="每个梦都抽一种，保留意外">🎲 随机</button>
-    <button class="style-chip" data-style="geometric" title="密集拼贴、几何色块、明快高调">◈ 几何拼贴</button>
-    <button class="style-chip" data-style="doodle" title="细铅笔线、童趣涂鸦、留白多">✎ 手绘涂鸦</button>
-    <button class="style-chip" data-style="softfocus" title="奶雾背景、无界渐变、柔软大色块">◍ 柔焦梦雾</button>
+    <button class="style-chip" data-style="" title="每个梦都抽一种，保留意外" data-i18n="styleRandom">🎲 随机</button>
+    <button class="style-chip" data-style="geometric" title="密集拼贴、几何色块、明快高调" data-i18n="styleGeo">◈ 几何拼贴</button>
+    <button class="style-chip" data-style="doodle" title="细铅笔线、童趣涂鸦、留白多" data-i18n="styleDoodle">✎ 手绘涂鸦</button>
+    <button class="style-chip" data-style="softfocus" title="奶雾背景、无界渐变、柔软大色块" data-i18n="styleSoft">◍ 柔焦梦雾</button>
   </div>
 
   <div class="sketch-bar" id="sketchBar" style="display:none">
@@ -124,22 +124,22 @@
       <div id="penBar" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"></div>
       <div class="hint" id="penHint" style="text-align:left;max-width:none">用<b>墨黑</b>画 = 只说构图，颜色仍由系统决定；换<b>彩笔</b> = 这几个颜色成为画面主色调（明暗仍跟着梦的情绪走）。</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button id="bSketchClear">清空重画</button>
-        <button id="bSketchUndo" title="撤销最后一笔">↶ 撤一笔</button>
-        <button id="bReSketch" title="已有图时：保持画风不动，只把画面重新排成你画的样子">🖌 按这张草图重排</button>
+        <button id="bSketchClear" data-i18n="sketchClear">清空重画</button>
+        <button id="bSketchUndo" title="撤销最后一笔" data-i18n="sketchUndo">↶ 撤一笔</button>
+        <button id="bReSketch" title="已有图时：保持画风不动，只把画面重新排成你画的样子" data-i18n="sketchRedo">🖌 按这张草图重排</button>
       </div>
       <div class="sketch-read" id="sketchRead"></div>
     </div>
   </div>
 
-  <div class="genstatus" id="genStatus">写下梦境，点「生成并展开」——左边是 AI 原图，右边自动展开成万花筒</div>
+  <div class="genstatus" id="genStatus" data-i18n="hintStart">写下梦境，点「生成并展开」——左边是 AI 原图，右边自动展开成万花筒</div>
   <div class="echo" id="echo" style="display:none"></div>
   <div class="nm-offer" id="nmOffer" style="display:none"></div>
   <div class="nm-chat" id="nmChat"></div>
 
   <div class="stage-row">
-    <div class="panel"><canvas id="gl2"></canvas><div class="cap">梦境底图 · 原图</div></div>
-    <div class="panel"><canvas id="gl"></canvas><div class="cap">万花筒效果</div></div>
+    <div class="panel"><canvas id="gl2"></canvas><div class="cap" data-i18n="capRaw">梦境底图 · 原图</div></div>
+    <div class="panel"><canvas id="gl"></canvas><div class="cap" data-i18n="capKaleido">万花筒效果</div></div>
     <div class="panel video-panel" id="videoPanel" style="display:none">
       <!-- 不用原生 loop：ended 事件要留给交叉淡化来接管循环 -->
       <video id="dreamVideo" muted playsinline controls></video>
@@ -151,27 +151,28 @@
   </div>
  
   <div class="bar">
-    <label class="btn">＋ 载入底图<input type="file" id="file" accept="image/*"></label>
-    <button id="bRand">随机测试底图</button>
-    <button id="bPause">⏸ 暂停动画</button>
+    <label class="btn" data-i18n="btnLoad">＋ 载入底图<input type="file" id="file" accept="image/*"></label>
+    <button id="bRand" data-i18n="btnRand">随机测试底图</button>
+    <button id="bPause" data-i18n="btnPause">⏸ 暂停动画</button>
     <button id="bTTS" title="向导说话的声音（展览时可关）">🔊 语音</button>
-    <button id="bReflect" title="回看你记录过的所有梦">🪞 你记录过的梦</button>
-    <button id="bSave">💾 收藏</button>
-    <button id="bAnim" title="用这张图当首帧和尾帧，生成5秒可循环的轻柔动画">🎬 让梦动起来</button>
-    <button id="bContinue" style="display:none">🧵 继续这个梦</button>
+    <button id="bReflect" title="回看你记录过的所有梦" data-i18n="btnReflect">🪞 你记录过的梦</button>
+    <button id="bSave" data-i18n="btnSave">💾 收藏</button>
+    <button id="bAnim" title="用这张图当首帧和尾帧，生成5秒可循环的轻柔动画" data-i18n="btnAnim">🎬 让梦动起来</button>
+    <button id="bContinue" style="display:none" data-i18n="btnContinue">🧵 继续这个梦</button>
   </div>
   <!-- 没硬件时用这三个键代替摇一摇：走的是和 ESP 完全相同的那条路（同一个 shakeKickFromMsg） -->
   <div class="bar">
-    <span class="hint" style="align-self:center">摇一摇（无硬件时）</span>
-    <button class="shake" data-force="14" title="力度 14 · 涟漪一下，主体构图颜色都保留">〰️ 轻晃</button>
-    <button class="shake" data-force="24" title="力度 24 · 认得出是同一个梦，细节重排">💫 中等</button>
-    <button class="shake" data-force="42" title="力度 42 · 只留主体和情绪，其余重来">💥 用力</button>
+    <span class="hint" style="align-self:center" data-i18n="shakeLabel">摇一摇（无硬件时）</span>
+    <button class="shake" data-force="14" title="力度 14 · 涟漪一下，主体构图颜色都保留" data-i18n="shakeLight">〰️ 轻晃</button>
+    <button class="shake" data-force="24" title="力度 24 · 认得出是同一个梦，细节重排" data-i18n="shakeMid">💫 中等</button>
+    <button class="shake" data-force="42" title="力度 42 · 只留主体和情绪，其余重来" data-i18n="shakeHard">💥 用力</button>
   </div>
   <div class="hint">也可以把图片<b>拖到右边圆盘</b>里，或点「载入底图」手动换图 · 在圆盘上<b>左右拖动 = 旋转万花筒</b></div>
 
-  <div class="gallery-head" id="galHead" style="display:none">我的收藏 <button id="bRelabel" title="用统一词表给全部收藏重新打标签并聚类">重新打标签</button> <button id="bClearGal" title="清空全部收藏">清空</button></div>
+  <div class="gallery-head" id="galHead" style="display:none" data-i18n="galTitle">我的收藏</span> <button id="bRelabel" title="用统一词表给全部收藏重新打标签并聚类" data-i18n="galRelabel">重新打标签</button> <button id="bClearGal" title="清空全部收藏" data-i18n="galClear">清空</button></div>
   <div class="gallery" id="gallery"></div>
  
+<script src="i18n.js"></script>
 <script src="kaleido.js"></script>
 <script>
 
@@ -450,7 +451,7 @@ function closeJourney(outcome){
 const nmChat=document.getElementById('nmChat'), echoEl=document.getElementById('echo'), nmOffer=document.getElementById('nmOffer');
 // 掉线重试按钮：常驻在对话框底部，平时隐藏
 const nmRetry=document.createElement('button');
-nmRetry.textContent='↻ 重试刚才那句';
+nmRetry.textContent=T('nmRetry');
 nmRetry.style.cssText='align-self:flex-start;margin-top:6px;display:none;font:inherit;padding:6px 14px;border-radius:999px;border:1px solid #888;background:transparent;color:inherit;cursor:pointer';
 nmRetry.onclick=()=>{ if(nmPendingText){ nmRetry.style.display='none'; nmSend(nmPendingText, true); } };
 let nmPendingOpener='', nmPendingImg=null;
@@ -459,9 +460,9 @@ function offerNightmare(opener,imgEl){
   pendingApproveImg=imgEl;   // 噩梦图直接可批准——不点也能收藏
   nmPendingOpener=opener; nmPendingImg=imgEl;
   nmOffer.style.display='flex';
-  nmOffer.innerHTML='<button id="nmOfferBtn" title="点了才进；不想聊就直接收藏">🌙 想聊聊这个梦吗？一起把它带向一个好结局</button>';
+  nmOffer.innerHTML='<button id="nmOfferBtn" title="'+T('nmOfferTip')+'">'+T('nmOffer')+'</button>';
   document.getElementById('nmOfferBtn').onclick=()=>{ nmOffer.style.display='none'; enterNightmare(nmPendingOpener,nmPendingImg); };
-  genStatus.textContent='这个梦有点吓人，已如实画下（左）。满意可直接「💾 收藏」，或点下面聊聊、把它带向好结局';
+  genStatus.textContent=T('stNightmare');
 }
 function hideOffer(){ nmOffer.style.display='none'; }
 let nmMode=false, nmHistory=[], nmRounds=0, nmDream='', nmImgEl=null, nmSnap=null;
@@ -539,15 +540,15 @@ function nmAdd(role,text){ const d=document.createElement('div'); d.className=(r
 }
 function enterNightmare(opener,imgEl){
   nmMode=true; nmHistory=[{role:'assistant',content:opener}]; nmRounds=0; nmDream=originalDream; nmImgEl=imgEl;
-  nmChat.innerHTML='<span class="nm-exit" id="nmExit">先不聊了，保留这张噩梦图</span>'; nmChat.style.display='flex';
+  nmChat.innerHTML='<span class="nm-exit" id="nmExit">'+T('nmExit')+'</span>'; nmChat.style.display='flex';
   document.getElementById('nmExit').onclick=()=>{ exitNightmare(); pendingApproveImg=nmImgEl; nmSnap=null; if(journey) journey.via='exit'; genStatus.textContent='好的。这张图就这样吧——点「💾 收藏」保留，或重新生成'; };
   nmChat.appendChild(nmRetry); nmRetry.style.display='none'; nmPendingText=null;
   nmAdd('assistant',opener);
   pendingApproveImg=null;   // 门控放在解法图上，噩梦图先只展示
-  bGen.textContent='💬 回应';
+  bGen.textContent=T('btnReply');
   genStatus.textContent='这个梦有点吓人——已把它如实画下（左）。聊聊吧，我们一起把它带向一个好结局';
 }
-function exitNightmare(){ nmMode=false; bGen.textContent='✦ 生成并展开'; nmChat.style.display='none'; }
+function exitNightmare(){ nmMode=false; bGen.textContent=T('btnGen'); nmChat.style.display='none'; }
 async function nmSend(text, isRetry){
   // 【失败不能吃额度】旧版一进来就 push history + nmRounds++，供应商一掉线：
   // 1) 这一轮白白算进 5 轮上限 2) 用户的话留在 history 里，下一次发过去就是
@@ -595,7 +596,7 @@ async function nmSend(text, isRetry){
     if(d.resolved && d.editInstruction){
       exitNightmare();
       nmTurnsUsed=nmRounds;
-      genStatus.textContent='✨ 正在把梦引向你说的结局…（约 30 秒）';
+      genStatus.textContent=T('stResolving');
       await reviseImage(d.editInstruction,'resolve');
     }
   }catch(e){
@@ -609,7 +610,7 @@ async function nmSend(text, isRetry){
 
 async function generateDream(){
   const dream=dreamEl.value.trim();
-  if(!dream){ genStatus.textContent = nmMode ? '说点什么吧——它在听' : '先写点梦境吧～'; return; }
+  if(!dream){ genStatus.textContent = nmMode ? T('stEmptyChat') : T('stEmpty'); return; }
   if(nmMode){ dreamEl.value=''; nmSend(dream); return; }   // 噩梦模式：输入框=对话
   if(continuing && lastBaseImageURL){ reviseImage(dream, 'continue'); return; }   // 继续模式：生成=在旧图上编辑
   closeJourney('abandoned');   // 开新梦 = 上一个未收藏的旅程到此为止
@@ -618,7 +619,7 @@ async function generateDream(){
   const sketch = sketchInked ? sketchEl.toDataURL('image/png') : '';   // 画了才送，没画就当没这回事
   latSet('b_sketch_upload', sketch ? Math.round(sketch.length*0.75) : 0);
   const digest = memoryDigest();   // 画廊摘要（只带文字/标签/日期，不带图），供服务端找「回声」
-  bGen.disabled=true; genStatus.textContent = sketch ? '正在抽风格、读你的草图、生成底图…（约 20 秒）' : '正在抽风格、生成底图…（约 20 秒）';
+  bGen.disabled=true; genStatus.textContent = sketch ? T('stGenSketch') : T('stGen');
   try{
     const tReq=performance.now();
     const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream, sketch, sketchJson:(sketch?sketchJSON():null), style:chosenStyle, digest, sid})});
@@ -663,7 +664,7 @@ async function generateDream(){
         pendingApproveImg=img;       // 待批准的底图
         const rf=data.reflection;
         const tip = rf ? (rf.pass ? '自检 ✓ ｜ ' : (rf.redone ? '自检发现「'+rf.problem+'」已自动重画 ｜ ' : '自检存疑但保留 ｜ ')) : '';
-        genStatus.textContent=tip+'底图已生成 — 满意就点「💾 收藏」批准，右边才展开万花筒';
+        genStatus.textContent=tip+T('stReady');
       }
       if(currentEcho){ echoEl.textContent='🔮 '+currentEcho; echoEl.style.display='block'; speak(currentEcho); }
       else echoEl.style.display='none';
@@ -671,7 +672,7 @@ async function generateDream(){
     img.onerror=()=>{ genStatus.textContent='底图加载失败'; };
     lastBaseImageURL=data.image;
     img.src=data.image;
-  }catch(e){ genStatus.textContent='出错了：'+e.message; }
+  }catch(e){ genStatus.textContent=T('stErr')+e.message; }
   finally{ bGen.disabled=false; }
 }
 bGen.addEventListener('click',generateDream);
@@ -694,8 +695,8 @@ async function reviseImage(advice, mode){
   latSet('b_in_upload', Math.round((lastBaseImageURL||'').length*0.75));
   latSet('b_sketch_upload', sketch ? Math.round(sketch.length*0.75) : 0);
   genStatus.textContent = (mode==='shake') ? ['〰️ 轻晃…画面正在泛起涟漪（约 30 秒）','💫 摇动…这个梦正在重新落定（约 30 秒）','💥 用力摇散…只留下主体和情绪（约 30 秒）'][tierNow]
-    : (mode==='continue') ? '正在延续这个梦…（约 20 秒）'
-    : (sketch ? '正在按你画的新构图重排…（约 20 秒）' : '正在按你的意见修订…（约 20 秒）');
+    : (mode==='continue') ? T('stContinue')
+    : (sketch ? T('stReSketch') : T('stRevise'));
   try{
     const tReq=performance.now();
     const r=await fetch('/revise',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -869,7 +870,7 @@ connectSensors();
 
 // ----- 渲染循环 -----
 let playing=true, auto=0, last=performance.now();
-document.getElementById('bPause').onclick=function(){ playing=!playing; this.textContent=playing?'⏸ 暂停动画':'▶ 继续动画'; };
+document.getElementById('bPause').onclick=function(){ playing=!playing; this.textContent=playing?T('btnPause'):T('btnPlay'); };
 function frame(now){
   const dt=(now-last)/1000; last=now;
   if(playing) auto += dt*filterSpeeds[filterMode];
@@ -1090,7 +1091,7 @@ function renderGallery(){
 // （旧实现在配额满时会从尾部悄悄删收藏，用户完全不知情——那个问题随着搬家一起消失了。）
 function persistGallery(){ /* 服务端是唯一真相，这里不再写本地 */ }
 async function saveCurrent(){
-  if(!lastBaseImageURL){ genStatus.textContent='先生成或载入一张底图，再收藏'; return; }
+  if(!lastBaseImageURL){ genStatus.textContent=T('stNoBase'); return; }
   const approving = !!pendingApproveImg;
   if(approving){
     const tM=performance.now(); latStart('morph');
@@ -1107,7 +1108,7 @@ async function saveCurrent(){
     if(!r.ok) throw new Error(d.error||'收藏失败');
     await loadGallery();
     if(approving){ hideOffer(); closeJourney('approved'); }
-    genStatus.textContent = approving ? '✓ 已批准收藏，万花筒展开' : '✓ 已收藏（点画廊可重新展开）';
+    genStatus.textContent = approving ? T('stSaved') : T('stSavedOnly');
     speak(currentLang==='en' ? 'Saved.' : '已经收好了。');   // 仪式性的一句：给这个梦一个结束的声音
   }catch(e){ genStatus.textContent='收藏失败：'+e.message; }
 }
@@ -1175,11 +1176,21 @@ document.getElementById('bReflect').addEventListener('click',()=>{ location.href
 setTimeout(()=>{ try{
   if(gallery.length>=3 && !localStorage.getItem('ds_keyhint')){
     localStorage.setItem('ds_keyhint','1');
-    galStatus('提醒一次：你的梦挂在这台设备的一串身份字上。点「🪞 你记录过的梦」可以看到并抄走它——换设备或清缓存前记得带上。');
+    galStatus(T('stKeyHint'));
   }
 }catch(_){ } }, 3000);
+// 语言开关（只切界面语言；向导回复的语言仍跟着梦本身走）
+mountLangToggle(document.getElementById('bTTS').parentNode);
+applyI18n();
+document.addEventListener('langchange',()=>{
+  renderTTS();
+  if(typeof renderGallery==='function') renderGallery();
+  document.getElementById('bPause').textContent = playing?T('btnPause'):T('btnPlay');
+  bGen.textContent = nmMode ? T('btnReply') : T('btnGen');
+  nmRetry.textContent = T('nmRetry');
+});
 const bTTS=document.getElementById('bTTS');
-function renderTTS(){ bTTS.textContent = ttsOn ? '🔊 语音' : '🔇 静音'; bTTS.classList.toggle('active', ttsOn); }
+function renderTTS(){ bTTS.textContent = ttsOn ? T('btnTTS') : T('btnMute'); bTTS.classList.toggle('active', ttsOn); }
 bTTS.addEventListener('click',()=>{
   ttsOn=!ttsOn; localStorage.setItem(TTS_KEY, ttsOn?'1':'0'); renderTTS();
   if(!ttsOn) shutUp();

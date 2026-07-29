@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>DreamScope · 你记录过的梦</title>
+<title data-i18n="rTitle">DreamScope · 你记录过的梦</title>
 <style>
   :root{ --bg:#f4f3ef; --ink:#23242a; --dim:#8b8b93; --line:#e2e0d9; --card:#fff; }
   *{box-sizing:border-box}
@@ -75,26 +75,26 @@
 </head>
 <body>
 <div class="wrap">
-  <a class="back" href="/kaleidoscope.html">← 回到装置</a>
-  <h1>你记录过的梦</h1>
+  <a class="back" href="/kaleidoscope.html" data-i18n="rBack">← 回到装置</a>
+  <h1 data-i18n="rTitle">你记录过的梦</h1>
   <p class="sub" id="span"></p>
 
   <div id="body" style="display:none">
-    <h2>情绪色带</h2>
-    <p class="sub">每一格是一个梦，按时间排列。颜色偏冷或偏暖来自梦本身的情绪，浓淡来自它的强度。</p>
+    <h2 data-i18n="rBandH">情绪色带</h2>
+    <p class="sub"><span data-i18n="rBandSub">每一格是一个梦，按时间排列。颜色偏冷或偏暖来自梦本身的情绪，浓淡来自它的强度。</span></p>
     <div class="band" id="band"></div>
 
-    <h2>反复出现的意象</h2>
+    <h2 data-i18n="rMotifH">反复出现的意象</h2>
     <div id="motifs"></div>
 
-    <h2>全部作品</h2>
+    <h2 data-i18n="rMosaicH">全部作品</h2>
     <div class="mosaic" id="mosaic"></div>
 
-    <h2>时间线</h2>
-    <p class="sub">有梦的日子是深色。空白的日子就是空白。</p>
+    <h2 data-i18n="rTlH">时间线</h2>
+    <p class="sub"><span data-i18n="rTlSub">有梦的日子是深色。空白的日子就是空白。</span></p>
     <div class="tl" id="tl"></div>
 
-    <h2 id="reflectH" style="display:none">一段观察</h2>
+    <h2 id="reflectH" style="display:none" data-i18n="rReflectH">一段观察</h2>
     <div class="reflect" id="reflect" style="display:none"></div>
 
     <div class="save" id="save"></div>
@@ -104,6 +104,7 @@
 
 <dialog id="dlg"><div class="dlg" id="dlgBody"></div></dialog>
 
+<script src="i18n.js"></script>
 <script>
 // guest 身份和主页面共用同一个 key
 const guestId = localStorage.getItem('ds_guest') || '';
@@ -120,11 +121,11 @@ const day = t => new Date(t).toISOString().slice(0, 10);
 const fmt = t => new Date(t).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' });
 function ago(t){
   const d = Math.floor((Date.now() - t) / 86400000);
-  if (d <= 0) return '今天';
-  if (d === 1) return '昨天';
-  if (d < 14) return d + ' 天前';
-  if (d < 60) return Math.round(d / 7) + ' 周前';
-  return Math.round(d / 30) + ' 个月前';
+  if (d <= 0) return T('tToday');
+  if (d === 1) return T('tYesterday');
+  if (d < 14) return T('tDays', d);
+  if (d < 60) return T('tWeeks', Math.round(d / 7));
+  return T('tMonths', Math.round(d / 30));
 }
 // 情绪 → 颜色：色相由 valence 决定（负=冷，正=暖），饱和度由 intensity 决定。
 // 刻意【不显示任何数值】—— 数字看起来客观，其实是判断。
@@ -153,6 +154,10 @@ let filter = null;                                   // 选中的意象
   $('span').textContent = `${p.dream_count} 个梦 · 从 ${fmt(p.first_dream_at)} 到 ${fmt(p.last_dream_at)}`;
 
   drawBand(); drawMotifs(); drawMosaic(); drawTimeline();
+  mountLangToggle(document.querySelector('.wrap'));
+  document.getElementById('bLang').style.cssText='position:fixed;top:16px;right:20px;font:inherit;padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer';
+  document.addEventListener('langchange',()=>{ drawBand(); drawMotifs(); drawMosaic(); drawTimeline(); });
+  applyI18n();
 
   if (d.reflection) { $('reflectH').style.display = ''; $('reflect').style.display = ''; $('reflect').textContent = d.reflection; }
 
@@ -162,19 +167,19 @@ let filter = null;                                   // 选中的意象
   $('save').innerHTML = `
     你已经记录了 ${p.dream_count} 个梦。这些梦存在这台设备上，
     认领它们的只有下面这一串字。<b>清除浏览器数据、或者换一台设备，没有它就再也找不回来。</b>
-    <div class="idbox"><code id="gid"></code><button id="bCopy">复制</button></div>
+    <div class="idbox"><code id="gid"></code><button id="bCopy">${T('rCopy')}</button></div>
     <div class="sub">把它抄在安全的地方。账号功能还没做，这串字暂时就是你的账号。</div>
     <div class="restore">
-      <input id="rid" placeholder="在新设备上粘贴那串字，找回你的梦" spellcheck="false">
-      <button id="bRestore">用它找回</button>
+      <input id="rid" placeholder="${T('rRestorePh')}" spellcheck="false">
+      <button id="bRestore">${T('rRestore')}</button>
     </div>
     <div class="sub warn" style="margin-top:10px">
       注意：拿到这串字的人就能看到这些梦。它是钥匙，不是用户名。</div>`;
   $('gid').textContent = guestId || '(这台设备还没有身份)';
   $('bCopy').onclick = async () => {
-    try { await navigator.clipboard.writeText(guestId); $('bCopy').textContent = '已复制 ✓'; }
+    try { await navigator.clipboard.writeText(guestId); $('bCopy').textContent = T('rCopied'); }
     catch { $('bCopy').textContent = '请手动选中复制'; }
-    setTimeout(() => { $('bCopy').textContent = '复制'; }, 2000);
+    setTimeout(() => { $('bCopy').textContent = T('rCopy'); }, 2000);
   };
   $('bRestore').onclick = () => {
     const v = $('rid').value.trim();
@@ -202,12 +207,12 @@ function drawBand(){
 // 2 · 反复出现的意象（陈述句，不用形容词）
 function drawMotifs(){
   let m = []; try { m = JSON.parse(DATA.profile.top_motifs || '[]'); } catch {}
-  if (!m.length) { $('motifs').innerHTML = '<p class="sub">还没有反复出现的意象。</p>'; return; }
+  if (!m.length) { $('motifs').innerHTML = '<p class="sub">'+T('rMotifNone')+'</p>'; return; }
   $('motifs').innerHTML = '';
   for (const x of m) {
     const el = document.createElement('div');
     el.className = 'motif' + (filter === x.text ? ' on' : '');
-    el.innerHTML = `<b></b><span>出现过 ${x.count} 次</span><span>最近一次 ${ago(x.last_at)}</span>`;
+    el.innerHTML = `<b></b><span>${T('rTimesN', x.count)}</span><span>${T('rLastAt', ago(x.last_at))}</span>`;
     el.querySelector('b').textContent = x.text;
     el.onclick = () => { filter = (filter === x.text) ? null : x.text; drawMotifs(); drawMosaic(); };
     $('motifs').appendChild(el);
@@ -221,7 +226,7 @@ function drawMosaic(){
   for (const x of [...DATA.dreams].reverse()) {
     const c = document.createElement('div');
     c.className = 'cell' + (hasMotif(x, filter) ? '' : ' faded');
-    c.innerHTML = `<img loading="lazy" src="${x.img}" alt="">` + (x.saved ? '' : '<span class="un">未收藏</span>');
+    c.innerHTML = `<img loading="lazy" src="${x.img}" alt="">` + (x.saved ? '' : '<span class="un">'+T('rUnsaved')+'</span>');
     c.onclick = () => openDream(x);
     $('mosaic').appendChild(c);
   }
@@ -245,8 +250,8 @@ function openDream(x){
   const steps = series.length > 1 ? series : [x];
   const strip = steps.map((s, i) => `
     ${i ? '<span class="arrow">→</span>' : ''}
-    <figure><img src="${s.img}" alt=""><figcaption>${i === 0 ? '原图' : '第 ' + i + ' 次'}</figcaption></figure>`).join('');
-  const morph = x.morphFrom ? `<figure><img src="${x.morphFrom}" alt=""><figcaption>噩梦首帧</figcaption></figure><span class="arrow">→</span>` : '';
+    <figure><img src="${s.img}" alt=""><figcaption>${i === 0 ? T('rRaw') : T('rNth', i)}</figcaption></figure>`).join('');
+  const morph = x.morphFrom ? `<figure><img src="${x.morphFrom}" alt=""><figcaption>${T('rMorphFrom')}</figcaption></figure><span class="arrow">→</span>` : '';
   $('dlgBody').innerHTML = `
     <h3>${fmt(x.at)}</h3>
     <p class="sub">${[x.setting && x.setting !== 'unclear' ? x.setting : '', (x.entities || []).join('、'), x.style].filter(Boolean).join(' · ')}</p>
