@@ -150,3 +150,57 @@ export function routeDream(form, session = {}) {
     callRecallEcho: (session.galleryCount || 0) >= 2,
   };
 }
+
+// ============================================================
+//  routeResolve —— 噩梦对话「要不要收尾出解法图」的决策
+//
+//  为什么要有这个：/nightmare-chat 曾是整个系统里【唯一一处让模型自己拍板开关】
+//  的地方。别处都是「模型判断、代码决策」（routeDream / darknessLevel /
+//  resolveWarmth 全是纯函数、阈值只写一处、能穷举测试），唯独 resolved 是模型
+//  返回什么就是什么。这里把它拉回同一个模式。
+//
+//  ⚠️ 它【不更新 DreamForm】。梦本身没有变，变的是用户对它说了什么。
+//     DreamForm 关于那个梦（算一次，冻结，驱动 darkness）；
+//     ResolveForm 关于这场对话（每轮重算，驱动 resolved）。
+//     混在一起的话，你越聊那张已经画好的噩梦图的「应有暗度」就越漂。
+//
+//  ⚠️ 门的主语是【你说过这句话没有】，不是【你的分数够不够】。
+//     evidence 必须是用户原话的片段，引不出来就不许 resolved——
+//     这把「结局必须来自用户」从 prompt 里的自觉变成代码强制。
+//     userValence 只是辅助信号，而且第 5 轮兜底保证没人会卡在门外。
+// ============================================================
+export const RESOLVE_MIN_EVIDENCE = 4;    // 引用太短不算数（"是啊"不构成重构）
+export const RESOLVE_MIN_VALENCE = 0.2;   // 辅助阈值，不是主门
+export const RESOLVE_MAX_ROUNDS = 5;
+
+export function validateResolveForm(raw) {
+  const o = raw && typeof raw === "object" ? raw : {};
+  const num = (v, lo, hi, d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+  return {
+    userValence: num(o.userValence, -1, 1, 0),
+    ownResolution: !!o.ownResolution,
+    evidence: typeof o.evidence === "string" ? o.evidence.trim().slice(0, 120) : "",
+  };
+}
+
+/**
+ * @param form  validateResolveForm 的输出
+ * @param turnsUsed 已经聊了几轮
+ * @param userText  这一轮用户说的原话（用来校验 evidence 真的是引用，不是模型编的）
+ */
+export function routeResolve(form, turnsUsed = 0, userText = "") {
+  const f = validateResolveForm(form);
+  const ev = f.evidence.replace(/^[「"'“]|[」"'”]$/g, "").trim();
+  // evidence 必须【真的出现在用户说过的话里】——不然模型可以自己编一句然后引用自己
+  const quotedForReal = ev.length >= RESOLVE_MIN_EVIDENCE &&
+    (!userText || String(userText).includes(ev.slice(0, Math.min(ev.length, 8))));
+  const byUser = quotedForReal && f.ownResolution && f.userValence > RESOLVE_MIN_VALENCE;
+  const byLastRound = turnsUsed >= RESOLVE_MAX_ROUNDS && quotedForReal;   // 最后一轮：引得出就收
+  return {
+    resolved: byUser || byLastRound,
+    quotedForReal,
+    reason: byUser ? "user" : (byLastRound ? "lastRound" : (quotedForReal ? "notPositiveYet" : "noEvidence")),
+    userValence: f.userValence,
+    evidence: ev,
+  };
+}

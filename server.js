@@ -2,10 +2,11 @@ import express from "express";
 import { appendFileSync } from "fs";
 import { Readable } from "stream";
 import OpenAI from "openai";
-import { initDreamForm, extractDream, routeDream } from "./dream-form.js";
+import { initDreamForm, extractDream, routeDream, routeResolve } from "./dream-form.js";
 // 图片格式嗅探独立成模块：storage.js 也要用，放这里会循环依赖
 import { sniffImage, dataURL } from "./imgtype.js";
 import { updateProfile, getProfile, saveReflection, reflectionStale } from "./profile.js";
+const RESOLVE_ROUTE = process.env.RESOLVE_ROUTE || "shadow";   // off | shadow（on 等数据够了再说）
 import { openDB, ensureUser, insertDream, getDream, listSaved, markSaved, ownsDream,
          readImage, deleteDream, deleteUser, purgeUnsaved } from "./storage.js";
 export { sniffImage, dataURL };   // 转出去，测试与既有引用不受影响
@@ -1051,7 +1052,12 @@ app.post("/nightmare-chat", async (req, res) => {
 - 若用户持续表达真实的痛苦、抗拒或不想继续，不要硬掰：温柔收尾，resolved 设 true，editInstruction 用最轻的改动（如「一层柔和的晨光慢慢漫进画面边缘」）${finalRound ? `
 - 这是最后一轮：如果用户仍未到达正面理解，主动提出一个提议式的温柔结局并用问句征询（如「要不要试试让月光把它变小？」）；如果用户对你上一轮的提议表示了同意，立即标记 resolved 并按该提议写 editInstruction` : ""}
 
-严格返回 JSON：{"reply":"你要说的话","resolved":true或false,"editInstruction":"仅 resolved 时给出，否则为空字符串"${image ? `,"imageNote":"一两句中文，记下画面里实际有什么"` : ""}}`;
+另外每轮都要返回这三个字段（它们不给用户看，用来核对你的判断）：
+- "userValence"：-1 到 1，【用户这一轮自己的话】流露的情绪走向（不是这个梦的情绪）。
+- "ownResolution"：true/false，用户是不是【自己】说出了一个正面的重构（而不是你提议、他还没答应）。
+- "evidence"：如果 ownResolution 为 true，原样摘抄用户说过的那一句（或其中一段），必须是他的原话，不许改写、不许自己编。没有就填空字符串。
+
+严格返回 JSON：{"reply":"你要说的话","resolved":true或false,"userValence":数字,"ownResolution":true或false,"evidence":"用户原话片段","editInstruction":"仅 resolved 时给出，否则为空字符串"${image ? `,"imageNote":"一两句中文，记下画面里实际有什么"` : ""}}`;
     const messages = [ { role: "system", content: system },
       ...history.filter(m => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string").slice(-20) ];
     // 图挂在最后一条用户发言上（视觉模型要求图和话在同一条消息里）；没有用户发言就单独加一条
@@ -1078,6 +1084,29 @@ app.post("/nightmare-chat", async (req, res) => {
     }
     if (!r) throw lastErr;
     const out = JSON.parse(r.choices[0].message.content);
+    // ---- 影子模式：routeResolve 在旁边算一遍，只记录，不驱动任何行为 ----
+    // 线上仍然用模型返回的 resolved。攒够真实对话再看两者在哪分歧，才决定切不切。
+    // 和当年 extractDream 跑影子、classifyDream 驱动管线是同一个做法。
+    const lastUserText = [...(history || [])].reverse().find(m => m && m.role === "user")?.content || "";
+    const turnsUsed = history.filter(m => m.role === "user").length;
+    const shadow = routeResolve(out, turnsUsed, lastUserText);
+    if (RESOLVE_ROUTE !== "off") {
+      try {
+        appendFileSync("resolve-shadow.jsonl", JSON.stringify({
+          at: new Date().toISOString(), sid: req.body?.sid || null,
+          turnsUsed, sawImage: !!image,
+          model_resolved: !!out.resolved,          // 现在驱动产品的那个
+          route_resolved: shadow.resolved,          // 候选
+          agree: !!out.resolved === shadow.resolved,
+          reason: shadow.reason, quotedForReal: shadow.quotedForReal,
+          userValence: shadow.userValence,
+          evidenceLen: (shadow.evidence || "").length,   // 只记长度，不记原话（那是梦的内容）
+          hasEdit: !!out.editInstruction,
+        }) + "\n");
+      } catch (e) { console.error("resolve 影子写入失败:", e.message); }
+      console.log(`  [影子] 模型:${!!out.resolved} 路由:${shadow.resolved} (${shadow.reason}) v=${shadow.userValence}` +
+        (!!out.resolved === shadow.resolved ? "" : "  ⚠️ 分歧"));
+    }
     logLatency("chat", req.body?.sid || null, { t_llm: Date.now() - t0, b_img: bytesOf(image) },
       { saw_image: !!image, had_note: !!imageNote, round: history.filter(m => m.role === "user").length, resolved: !!out.resolved });
     console.log(`噩梦对话 轮次:${history.filter(m=>m.role==='user').length} 看图:${image ? "是" : (imageNote ? "凭笔记" : "否")} ${Date.now() - t0}ms resolved:${!!out.resolved}` + (out.editInstruction ? ` | 解法:${String(out.editInstruction).slice(0,40)}` : ""));
