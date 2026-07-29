@@ -471,8 +471,14 @@ let nmMode=false, nmHistory=[], nmRounds=0, nmDream='', nmImgEl=null, nmSnap=nul
 // 零延迟、零成本、断网也能用。这条链路已经有 42 秒的出图等待，再加一次
 // 云端 TTS 往返不划算（而且实测 aiberm 的 tts-1 无可用渠道、方舟这条路是 404）。
 //
-// 【只念仪式性的文字】：向导的每一句、回声。
-// 进度、错误、修订计数一律不念 —— 那些是给眼睛看的，念出来装置会像报站的电梯。
+// 【语音是无障碍功能，不是播报】它的职责是让看不懂字的人也能参与，
+// 尤其是噩梦那一支。所以规则是：
+//   念 —— 向导的每一句话（对话）
+//        每一个【选择】（想聊聊吗 / 先不聊了）—— 听不到就等于这个选项不存在
+//        回声（内容：「海已经是第四次出现了」）
+//   不念 —— 进度、错误、修订计数、"已收藏"这类【状态播报】
+// 判据：这句话在纸上被划掉的话，这个人是不是就少了点什么？
+//      少了【选择】或【内容】就念；只少了【进度提示】就别念。
 //
 // ⚠️ 麦克风互锁：这个装置同时在用语音识别输入，喇叭一响麦克风就会听见自己，
 // 在噩梦对话里会变成无限自问自答。所以：开始录音立刻掐掉语音；正在录音时不说话。
@@ -553,7 +559,9 @@ function enterNightmare(opener,imgEl){
   nmChat.innerHTML='<span class="nm-exit" id="nmExit">'+T('nmExit')+'</span>'; nmChat.style.display='flex';
   document.getElementById('nmExit').onclick=()=>{ exitNightmare(); pendingApproveImg=nmImgEl; nmSnap=null; if(journey) journey.via='exit'; genStatus.textContent='好的。这张图就这样吧——点「💾 收藏」保留，或重新生成'; };
   nmChat.appendChild(nmRetry); nmRetry.style.display='none'; nmPendingText=null;
-  nmAdd('assistant',opener);
+  nmAdd('assistant',opener);                       // opener 会被 nmAdd 念出来
+  // 退出也是一个选择，同样要让人听见
+  setTimeout(()=>{ if(nmMode) speak(T('nmExit')); }, 400);
   pendingApproveImg=null;   // 门控放在解法图上，噩梦图先只展示
   bGen.textContent=T('btnReply');
   genStatus.textContent='这个梦有点吓人——已把它如实画下（左）。聊聊吧，我们一起把它带向一个好结局';
@@ -670,13 +678,19 @@ async function generateDream(){
         nmDreamId=currentDreamId;                 // 记住噩梦这一行，解法图指回它
         nmSnap=await downscale(data.image,512);   // 留底：批准解法图时和它一起入库成系列
         offerNightmare(data.opener,img);          // 噩梦：如实展示 + 提供对话入口（点了才进）
+        // 【无障碍】念出这个选项本身。不看字的人如果听不到，等于这个选项对他不存在——
+        // 那不是尊重 offer 模式，是把他漏掉了。仍然要点才进，agency 在那一下点击上。
+        speak(T('nmOffer'));
       }else{
         pendingApproveImg=img;       // 待批准的底图
         const rf=data.reflection;
         const tip = rf ? (rf.pass ? '自检 ✓ ｜ ' : (rf.redone ? '自检发现「'+rf.problem+'」已自动重画 ｜ ' : '自检存疑但保留 ｜ ')) : '';
         genStatus.textContent=tip+T('stReady');
       }
-      if(currentEcho){ echoEl.textContent='🔮 '+currentEcho; echoEl.style.display='block'; speak(currentEcho); }
+      if(currentEcho){ echoEl.textContent='🔮 '+currentEcho; echoEl.style.display='block';
+        // 回声也念：它不是状态播报，是【内容】——「海已经是第四次出现了」这种话，
+        // 不看字的人听不到就彻底错过了，而它恰恰是整个装置里最有分量的一句。
+        speak(currentEcho); }
       else echoEl.style.display='none';
     };
     img.onerror=()=>{ genStatus.textContent='底图加载失败'; };
@@ -1119,7 +1133,6 @@ async function saveCurrent(){
     await loadGallery();
     if(approving){ hideOffer(); closeJourney('approved'); }
     genStatus.textContent = approving ? T('stSaved') : T('stSavedOnly');
-    speak(currentLang==='en' ? 'Saved.' : '已经收好了。');   // 仪式性的一句：给这个梦一个结束的声音
   }catch(e){ genStatus.textContent='收藏失败：'+e.message; }
 }
 // 点画廊里的图 -> 重新载入为底图，万花筒重新展开
@@ -1204,7 +1217,7 @@ function renderTTS(){ bTTS.textContent = ttsOn ? T('btnTTS') : T('btnMute'); bTT
 bTTS.addEventListener('click',()=>{
   ttsOn=!ttsOn; localStorage.setItem(TTS_KEY, ttsOn?'1':'0'); renderTTS();
   if(!ttsOn) shutUp();
-  else speak(currentLang==='en'?'Voice on.':'语音已打开。');   // 顺便让你听见音色
+  else speak(T('nmOffer'));   // 让你立刻听见音色，念的是真正会用到的那句
 });
 renderTTS();
 
