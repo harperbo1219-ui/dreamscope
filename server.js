@@ -117,7 +117,7 @@ export const STYLES = {
   //   真正要禁的是点阵和颗粒纹理（用户说点很奇怪），不是水彩本身。
   // 线的松紧归 LINE 那张表按暗度分档，这里只定媒介、构成与色调。
   doodle:
-    `Style: a soft pencil-and-watercolour storybook doodle, gentle and childlike. Draw everything with a delicate light GRAPHITE PENCIL line — thin, slightly soft and grainy, a little sketchy and unsure, sometimes doubled where the hand went over it again; never a hard black ink outline, never a crisp uniform vector edge. Compose one simple central subject — the few things the dream is really about, drawn as rounded, simplified, childlike forms — and then let the space around and behind it be populated with many SMALL DRIFTING MARKS. Each drifting mark is a tiny, simplified, repeated drawing of something that already belongs to this particular dream — the specific things to use are listed further down. They float free of gravity across the whole square at varied sizes and angles, denser near the subject and thinning out toward the corners, so that no large region of the page is left completely bare. Use only the listed things; invent no decorative filler of your own. Colour is pale transparent WATERCOLOUR: a light wash inside the main shapes, plus a few broad soft washes suggesting sky, ground or water, all very light and desaturated, with feathered edges that may bleed a little past the pencil line and leave the paper showing through. Keep the whole picture HIGH-KEY and airy — white paper breathes through everywhere, and the darkest thing anywhere on the page is a mid-grey pencil line. Quiet, tender, hand-made, like a page from a children's picture book. Avoid hard black ink outlines, thick uniform strokes, bold or saturated colour, flat opaque fills, heavy shading, realistic rendering, digital polish, clean vector graphics, crayon or marker texture, dot grid, polka dots, ruled or graph paper lines, speckled or mottled paper grain, sparse empty compositions with only a handful of marks, and generic decorative filler — no sparkles, stars, hearts, bubbles, petals, leaves or flowers unless the listed drifting marks actually call for them. Strictly no text, letters, numbers, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows or large dark colors or threatening scale contrast.`,
+    `Style: a soft pencil-and-watercolour storybook doodle, gentle and childlike. Draw everything with a delicate light GRAPHITE PENCIL line — thin, slightly soft and grainy, a little sketchy and unsure, sometimes doubled where the hand went over it again; never a hard black ink outline, never a crisp uniform vector edge. Compose one simple central subject — the few things the dream is really about, drawn as rounded, simplified, childlike forms. EVERY person, animal and creature in the picture is drawn the same single way, in every mood without exception: a small chubby rounded cartoon body with a large simple round head, short stubby arms and legs, soft plump outlines and no facial features at all — like a picture-book mascot or a soft toy. Never a realistic or detailed figure, never a tall gaunt elongated body, never a shadow or a dark silhouette of a person. Then let the space around and behind the subject be populated with many SMALL DRIFTING MARKS. Each drifting mark is a tiny, simplified, repeated drawing of something that already belongs to this particular dream — the specific things to use are listed further down. They float free of gravity across the whole square at varied sizes and angles, denser near the subject and thinning out toward the corners, so that no large region of the page is left completely bare. Use only the listed things; invent no decorative filler of your own. Colour is pale transparent WATERCOLOUR: a light wash inside the main shapes, plus a few broad soft washes suggesting sky, ground or water, all very light and desaturated, with feathered edges that may bleed a little past the pencil line and leave the paper showing through. Keep the whole picture HIGH-KEY and airy — white paper breathes through everywhere, and the darkest thing anywhere on the page is a mid-grey pencil line. Quiet, tender, hand-made, like a page from a children's picture book. Avoid hard black ink outlines, thick uniform strokes, bold or saturated colour, flat opaque fills, heavy shading, realistic rendering, digital polish, clean vector graphics, crayon or marker texture, dot grid, polka dots, ruled or graph paper lines, speckled or mottled paper grain, sparse empty compositions with only a handful of marks, and generic decorative filler — no sparkles, stars, hearts, bubbles, petals, leaves or flowers unless the listed drifting marks actually call for them. Strictly no text, letters, numbers, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows or large dark colors or threatening scale contrast.`,
   // 3. 柔焦渐变：奶雾、无界渐变、羽化边缘（本来就只写画法，只拿掉了调色板那句）
   softfocus:
     `Style: dreamy soft-focus airbrushed poster illustration; abstract editorial graphic design with a gentle children's-book feeling. Use a milky background, subtle seamless gradients, translucent mist-like blending, feathered edges, powdery grain, and soft symbolic forms. Tones blend smoothly with almost no visible boundaries. Use large, soft, bulky abstract forms and rounded silhouette-like color masses. Forms should feel like simplified poster shapes, softly blurred and overlapping, rather than small detailed icons or literal objects. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows, or threatening scale contrast.`,
@@ -313,14 +313,23 @@ export const FEAR_TERMS = [
   "monsters", "eyes", "dark figures", "black silhouettes", "chase scenes",
   "looming shapes", "horror mood", "heavy shadows", "threatening scale contrast",
 ];
-export function nightmareStyle(text) {
+// 【「可怕的东西长什么样」也是分风格的】和 PALETTE、LINE 同一个道理：
+// 几何和柔焦本来就抽象，"剪影/压迫的形状"在那里是对的措辞；
+// 但 doodle 是圆滚滚的绘本人物，同一句话会让它画出一个瘦长的无脸人 —— 用户原话
+// 「one is faceless man that is actually scary」。噩梦档不该换一套人物画法，
+// 只该让同一个圆人物变大、变近、笔触变躁。
+export const FEAR_LOOK = {
+  doodle: " Frightening presences keep exactly the same rounded cartoon body as everything else in the picture — they are only larger, closer, or drawn with a more agitated pencil. Never a gaunt, elongated, realistic or shadowy human figure.",
+};
+const FEAR_LOOK_DEFAULT = " Frightening presences may appear as abstract dark silhouettes or looming shapes, never gory or graphic.";
+export function nightmareStyle(text, styleKey) {
   let out = text;
   for (const t of FEAR_TERMS) {
     out = out.replace(new RegExp(`,\\s*${t}\\b`, "gi"), "")   // 逗号分隔项
              .replace(new RegExp(`\\s+or\\s+${t}\\b`, "gi"), "");  // 「or xxx」收尾项
   }
   return out.replace(/\s{2,}/g, " ").replace(/\s+([.,])/g, "$1")
-    + " Frightening presences may appear as abstract dark silhouettes or looming shapes, never gory or graphic.";
+    + (FEAR_LOOK[styleKey] || FEAR_LOOK_DEFAULT);
 }
 
 function buildNightmarePrompt(dream, styleText, layout) {
@@ -519,7 +528,10 @@ async function buildScene(form, route, dreamText) {
     ? "This dream is warm or neutral — keep the scene luminous and gentle."
     : level === "mild"
       ? "This dream carries MILD unease — render it a touch muted and cool, with soft shadows; uneasy but not frightening, never dark or gory."
-      : "This dream is FRIGHTENING — depict the fear faithfully as dark silhouettes, looming shapes and oppressive shadow; abstract and dreamlike, never gory, no blood.";
+      // 【只说处境和感受，不说怎么画】原文写的是"画成黑剪影、压迫的形状、浓重的阴影"，
+      // 那是渲染指令 —— 它会穿过 scene 文本，把画风层的规定顶掉（doodle 于是画出瘦长无脸人）。
+      // 暗到什么程度由 darkness → PALETTE / LINE 决定，这里不许插手。
+      : "This dream is FRIGHTENING — be faithful to what is happening and how trapped or pursued the dreamer feels; keep it abstract and dreamlike, never gory, no blood. Do NOT describe how it should be drawn, shaded or coloured — only what is there and what is happening.";
   const system = `You compose ONE vivid visual scene for DreamScope to paint, from a structured reading of a dream that has ALREADY been analyzed — do not re-judge its mood.
 
 Reading:
@@ -531,7 +543,7 @@ Reading:
 Rules:
 1. Build the scene around the given setting and entities — use them; do not invent major new objects or drop the named ones.
 2. ${darkGuide}
-3. First-person view — only what the dreamer sees, never their own body or face; any person/creature is a soft, faceless presence. No text or letters in the scene.
+3. First-person view — only what the dreamer sees, never their own body or face. People, animals and creatures appear without facial features. Name them plainly ("a friend", "a large dog"); never describe them as shadows, silhouettes, dark shapes or presences — how they are drawn is decided elsewhere. No text or letters in the scene.
 4. Scene in English, concrete and paintable, 1-3 sentences.
 
 Also choose 2-5 tags using ONLY words from this fixed list: ${TAG_VOCAB}.
@@ -813,13 +825,13 @@ app.post("/generate", async (req, res) => {
       const built = await timed(seg, "t_scene", () => buildScene(cls.form, cls.route, dream));
       interpreted = { scene: built.scene, tags: built.tags, isNightmare: cls.isNightmare };
       opener = built.opener || null;
-      const styleText = cls.route.useNightmareStyle ? nightmareStyle(style.text) : style.text;
+      const styleText = cls.route.useNightmareStyle ? nightmareStyle(style.text, style.key) : style.text;
       prompt = buildScenePrompt(built.scene, styleText, cls.route.darkness, layout, style.key, userPalette, built.motifs);
     } else if (cls.isNightmare) {
       // 老路径（flag off / shadow）：保留原 interpretNightmare
       interpreted = await timed(seg, "t_scene", () => interpretNightmare(dream));
       opener = interpreted.opener;
-      prompt = buildNightmarePrompt(interpreted.scene, nightmareStyle(style.text), layout);
+      prompt = buildNightmarePrompt(interpreted.scene, nightmareStyle(style.text, style.key), layout);
     } else {
       interpreted = await timed(seg, "t_scene", () => interpretDream(dream));
       prompt = buildPrompt(interpreted.scene, style.text, layout);
