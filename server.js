@@ -117,7 +117,7 @@ export const STYLES = {
   //   真正要禁的是点阵和颗粒纹理（用户说点很奇怪），不是水彩本身。
   // 线的松紧归 LINE 那张表按暗度分档，这里只定媒介、构成与色调。
   doodle:
-    `Style: a soft pencil-and-watercolour storybook doodle, gentle and childlike. Draw everything with a delicate light GRAPHITE PENCIL line — thin, slightly soft and grainy, a little sketchy and unsure, sometimes doubled where the hand went over it again; never a hard black ink outline, never a crisp uniform vector edge. Compose one simple central subject — the few things the dream is really about, drawn as rounded, simplified, childlike forms — and then let the space around and behind it be populated with many small scattered marks: little leaves and sprigs, four-pointed sparkles, water droplets, tiny flowers, small dots, short dashes and loose curling squiggles, drifting across the whole square at varied sizes and angles, denser near the subject and thinning out toward the corners, so that no large region of the page is left completely bare. Colour is pale transparent WATERCOLOUR: a light wash inside the main shapes, plus a few broad soft washes suggesting sky, ground or water, all very light and desaturated, with feathered edges that may bleed a little past the pencil line and leave the paper showing through. Keep the whole picture HIGH-KEY and airy — white paper breathes through everywhere, and the darkest thing anywhere on the page is a mid-grey pencil line. Quiet, tender, hand-made, like a page from a children's picture book. Avoid hard black ink outlines, thick uniform strokes, bold or saturated colour, flat opaque fills, heavy shading, realistic rendering, digital polish, clean vector graphics, crayon or marker texture, dot grid, polka dots, ruled or graph paper lines, speckled or mottled paper grain, and sparse empty compositions with only a handful of marks. Strictly no text, letters, numbers, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows or large dark colors or threatening scale contrast.`,
+    `Style: a soft pencil-and-watercolour storybook doodle, gentle and childlike. Draw everything with a delicate light GRAPHITE PENCIL line — thin, slightly soft and grainy, a little sketchy and unsure, sometimes doubled where the hand went over it again; never a hard black ink outline, never a crisp uniform vector edge. Compose one simple central subject — the few things the dream is really about, drawn as rounded, simplified, childlike forms — and then let the space around and behind it be populated with many SMALL DRIFTING MARKS. Each drifting mark is a tiny, simplified, repeated drawing of something that already belongs to this particular dream — the specific things to use are listed further down. They float free of gravity across the whole square at varied sizes and angles, denser near the subject and thinning out toward the corners, so that no large region of the page is left completely bare. Use only the listed things; invent no decorative filler of your own. Colour is pale transparent WATERCOLOUR: a light wash inside the main shapes, plus a few broad soft washes suggesting sky, ground or water, all very light and desaturated, with feathered edges that may bleed a little past the pencil line and leave the paper showing through. Keep the whole picture HIGH-KEY and airy — white paper breathes through everywhere, and the darkest thing anywhere on the page is a mid-grey pencil line. Quiet, tender, hand-made, like a page from a children's picture book. Avoid hard black ink outlines, thick uniform strokes, bold or saturated colour, flat opaque fills, heavy shading, realistic rendering, digital polish, clean vector graphics, crayon or marker texture, dot grid, polka dots, ruled or graph paper lines, speckled or mottled paper grain, sparse empty compositions with only a handful of marks, and generic decorative filler — no sparkles, stars, hearts, bubbles, petals, leaves or flowers unless the listed drifting marks actually call for them. Strictly no text, letters, numbers, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows or large dark colors or threatening scale contrast.`,
   // 3. 柔焦渐变：奶雾、无界渐变、羽化边缘（本来就只写画法，只拿掉了调色板那句）
   softfocus:
     `Style: dreamy soft-focus airbrushed poster illustration; abstract editorial graphic design with a gentle children's-book feeling. Use a milky background, subtle seamless gradients, translucent mist-like blending, feathered edges, powdery grain, and soft symbolic forms. Tones blend smoothly with almost no visible boundaries. Use large, soft, bulky abstract forms and rounded silhouette-like color masses. Forms should feel like simplified poster shapes, softly blurred and overlapping, rather than small detailed icons or literal objects. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows, or threatening scale contrast.`,
@@ -474,6 +474,36 @@ export const RESOLVE_PROMPT = {
   warm:   RESOLVE_COMMON + "在此基础上，改动【彻底】一些：允许把这个场景重新想象成危险过去之后的样子，构图可以大幅改变，只保留画风与主要角色。具体变化：",
 };
 
+// ---------- 飘散元素：只能来自这个梦，不能是通用装饰 ----------
+// 【为什么要有这个函数】飘散的小元素本来是硬编码在 doodle 画风里的（"叶子、星芒、
+// 水滴、小花"），于是每个梦都长出同一间花店。这违反了 STYLES 自己写的规矩：
+// 「对每个名词问『这东西可能出现在某人的梦里吗？』——会 → 是内容，拿掉」。
+// 现在由 buildScene 按梦产出，这里只做校验，因为模型仍然会偷懒回答 sparkles：
+//   一、黑名单直接丢掉通用装饰；二、丢光了就从 entities 兜底；
+//   三、还是没有就返回空数组，让 prompt 改口说「从场景里自己挑」，绝不塞回硬编码的花。
+// 只有 doodle 有这一层（几何/柔焦没有「飘散的小记号」这个概念，不要硬给）。
+export const USES_MOTIFS = new Set(["doodle"]);
+const GENERIC_MOTIFS = /^(sparkles?|stars?|starbursts?|twinkles?|glitter|flowers?|blossoms?|petals?|leaf|leaves|hearts?|bubbles?|dots?|specks?|swirls?|squiggles?|shapes?|lights?|orbs?|clouds?|patterns?|decorations?)$/i;
+export function cleanMotifs(raw, form) {
+  const out = [];
+  const take = (s) => {
+    if (out.length >= 6) return;
+    // 必须先卡类型：String(42) = "42"、String({}) = "[object Object]"，
+    // 两个都过得了长度和黑名单，会被当成正经的飘散元素塞进 prompt。
+    if (typeof s !== "string") return;
+    const t = s.trim().toLowerCase().replace(/[.。,，;；]+$/, "");
+    if (!t || t.length > 28) return;
+    const head = t.replace(/^(a|an|the)\s+/, "").replace(/^(small|tiny|little)\s+/, "");
+    if (!head || head.split(/\s+/).length > 3) return;   // 三个词以上就不是「一个小记号」了
+    if (GENERIC_MOTIFS.test(head)) return;               // 通用装饰：正是用户说的「out of nowhere」
+    if (out.includes(head)) return;
+    out.push(head);
+  };
+  (Array.isArray(raw) ? raw : []).forEach(take);
+  if (out.length < 2 && form) (form.entities || []).forEach(e => take(e && e.name));
+  return out;
+}
+
 // ---------- 合并版：吃 DreamForm，一次调用产出场景+标签+开场白 ----------
 // 取代 interpretDream / interpretNightmare 两个"各读一遍原文"的函数：这里不再重新判断梦，
 // 直接用已提取的 setting/entities/mood，并用 darkness(0..1) 这个连续 dial 决定"多暗"——
@@ -505,11 +535,14 @@ Rules:
 4. Scene in English, concrete and paintable, 1-3 sentences.
 
 Also choose 2-5 tags using ONLY words from this fixed list: ${TAG_VOCAB}.
+
+Also write "motifs": 3-6 SMALL things belonging to THIS dream, each drawable as one tiny simplified mark that can be scattered across the background. Take them from the setting, the named entities, or what the dream describes — a dream at sea gives "small waves, shells, drops of spray"; a family dinner gives "curls of steam, chopsticks, grains of rice"; a chase down a corridor gives "footprints, door handles, torn paper". Each 1-3 English words, concrete and tiny.
+NEVER answer with generic decoration — no "sparkles", "stars", "flowers", "leaves", "hearts" or "bubbles" unless that thing genuinely appears in this dream. If the dream names almost nothing, take the marks from its setting instead of inventing prettiness.
 ${darkness > 0
   ? `Also write "opener": ONE short line in ${lang} that gently acknowledges how the dream feels and asks ONE question inviting the dreamer to imagine it with more warmth, power or company. Warm and specific, never clinical.`
   : `Set "opener" to an empty string "".`}
 
-Strict JSON only: {"scene":"...","tags":["..."],"opener":"..."}`;
+Strict JSON only: {"scene":"...","tags":["..."],"motifs":["..."],"opener":"..."}`;
   try {
     const r = await client.chat.completions.create({
       model: "gpt-4o-mini",
@@ -518,10 +551,13 @@ Strict JSON only: {"scene":"...","tags":["..."],"opener":"..."}`;
       temperature: 0.7,
     });
     const out = JSON.parse(r.choices[0].message.content);
-    return { scene: out.scene || String(dreamText || ""), tags: normTags(out.tags), opener: (out.opener || "").trim() };
+    return {
+      scene: out.scene || String(dreamText || ""), tags: normTags(out.tags),
+      motifs: cleanMotifs(out.motifs, form), opener: (out.opener || "").trim(),
+    };
   } catch (e) {
     console.error("buildScene 失败，回退原文:", e.message);
-    return { scene: String(dreamText || ""), tags: [], opener: "" };
+    return { scene: String(dreamText || ""), tags: [], motifs: cleanMotifs(null, form), opener: "" };
   }
 }
 
@@ -553,11 +589,17 @@ function colourBlock(level, styleKey, userPalette) {
   return `Palette: build the image around ${named}. These are the hues chosen by the dreamer — use them as the dominant colours. ${DARKNESS_ONLY[level]}`;
 }
 
-export function buildScenePrompt(scene, styleText, darkness, layout, styleKey, userPalette) {
+export function buildScenePrompt(scene, styleText, darkness, layout, styleKey, userPalette, motifs) {
   const level = darknessLevel(darkness);
   const palette = colourBlock(level, styleKey, userPalette);
   // 线的松紧和颜色是两根独立的轴：用户画了彩笔只夺走色相，管不到线乱不乱。
   const line = lineBlock(level, styleKey);
+  // 飘散的小记号：画风只说「有小记号在飘」，飘的是什么由这个梦决定。
+  // 一个都没挑出来时【绝不回落到硬编码的花】，改口让它从场景里自己挑。
+  const marks = !USES_MOTIFS.has(styleKey) ? ""
+    : (motifs && motifs.length)
+      ? `Drifting marks: ${motifs.join(", ")}. These and ONLY these are the small marks scattered around the subject — repeat them as tiny simplified drawings at many different sizes and angles.\n`
+      : "Drifting marks: take them from the scene itself — pick a few of the small things named in the Scene below and repeat them as tiny simplified drawings scattered at many sizes. Add no decoration that is not in the scene.\n";
   // 没草图就什么都不说，让场景自己决定构图——这样草图通道才真正起作用
   const composition = layout
     ? `Composition: arrange the scene like this — ${layout} Follow this spatial arrangement exactly; the style must not override it. Never draw outlines, sketch strokes or a diagram.\n`
@@ -569,7 +611,7 @@ export function buildScenePrompt(scene, styleText, darkness, layout, styleKey, u
 ${styleText}
 ${line}
 ${palette}
-${mood}${composition}This is a 1:1 square that will later be processed by a kaleidoscope shader, so do not apply any mirror, radial symmetry or kaleidoscope effect yourself.
+${marks}${mood}${composition}This is a 1:1 square that will later be processed by a kaleidoscope shader, so do not apply any mirror, radial symmetry or kaleidoscope effect yourself.
 Scene: ${scene}`;
 }
 
@@ -772,7 +814,7 @@ app.post("/generate", async (req, res) => {
       interpreted = { scene: built.scene, tags: built.tags, isNightmare: cls.isNightmare };
       opener = built.opener || null;
       const styleText = cls.route.useNightmareStyle ? nightmareStyle(style.text) : style.text;
-      prompt = buildScenePrompt(built.scene, styleText, cls.route.darkness, layout, style.key, userPalette);
+      prompt = buildScenePrompt(built.scene, styleText, cls.route.darkness, layout, style.key, userPalette, built.motifs);
     } else if (cls.isNightmare) {
       // 老路径（flag off / shadow）：保留原 interpretNightmare
       interpreted = await timed(seg, "t_scene", () => interpretNightmare(dream));
