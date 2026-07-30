@@ -109,9 +109,15 @@ export const STYLES = {
   // 1. 几何海报：拼贴、几何/像素、硬边
   geometric:
     `Style: bold abstract geometric poster, playful and design-forward. Translate the dream into symbolic graphic forms rather than a literal scene. Build everything from flat irregular polygons, pixel-like stair-step shapes, grid tiles, checker patterns, stripe textures, translucent overlays, and textured fills such as halftone, grid, checker, stripes, light grain and print-like noise. Crisp hard edges, poster-like collage, minimal shading, no realistic depth. Avoid painterly gradients, detailed illustration, photorealism, or 3D rendering. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows, or threatening scale contrast.`,
-  // 2. 手绘线描：连续游走的线、不匀线宽、纸面质感
+  // 2. 铅笔淡彩绘本：软铅笔线 + 极淡的水彩，一个简单主体 + 周围飘散的小笔触
+  // 【媒介是铅笔不是钢笔】用户给的参考全是石墨铅笔的软线，硬黑墨线是另一种东西。
+  // 【留白要有东西飘】"元素太少"是用户的原话：主体之外必须有叶子、星芒、水滴、小花这类
+  //   小笔触把空间填住 —— 但是【飘散】不是【塞满】，参考里白纸仍然大量透出来。
+  // 【淡彩是允许的】早先我写死了 "no wash, no gradient"，参考里恰恰有柔和的天空晕染；
+  //   真正要禁的是点阵和颗粒纹理（用户说点很奇怪），不是水彩本身。
+  // 线的松紧归 LINE 那张表按暗度分档，这里只定媒介、构成与色调。
   doodle:
-    `Style: a delicate whimsical hand-drawn line illustration, drawn with confident imperfect pencil/ink lines of uneven weight (a heavier pen nib, hand-drawn and pen-like, not crayon or marker). Forms grow out of continuous wandering strokes that loop, knot and trail off; small hand-inked shapes, dots and threads accumulate where the line lingers. Mostly fine outline drawing with only minimal flat fills, on a white or off-white ground with a soft dotted or lined background texture, like a quiet notebook page. Handmade, naive, poetic, slightly fragile. Avoid realistic rendering, digital polish, heavy shading, perfect geometry, or clean vector graphics. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows or large dark colors or threatening scale contrast.`,
+    `Style: a soft pencil-and-watercolour storybook doodle, gentle and childlike. Draw everything with a delicate light GRAPHITE PENCIL line — thin, slightly soft and grainy, a little sketchy and unsure, sometimes doubled where the hand went over it again; never a hard black ink outline, never a crisp uniform vector edge. Compose one simple central subject — the few things the dream is really about, drawn as rounded, simplified, childlike forms — and then let the space around and behind it be populated with many small scattered marks: little leaves and sprigs, four-pointed sparkles, water droplets, tiny flowers, small dots, short dashes and loose curling squiggles, drifting across the whole square at varied sizes and angles, denser near the subject and thinning out toward the corners, so that no large region of the page is left completely bare. Colour is pale transparent WATERCOLOUR: a light wash inside the main shapes, plus a few broad soft washes suggesting sky, ground or water, all very light and desaturated, with feathered edges that may bleed a little past the pencil line and leave the paper showing through. Keep the whole picture HIGH-KEY and airy — white paper breathes through everywhere, and the darkest thing anywhere on the page is a mid-grey pencil line. Quiet, tender, hand-made, like a page from a children's picture book. Avoid hard black ink outlines, thick uniform strokes, bold or saturated colour, flat opaque fills, heavy shading, realistic rendering, digital polish, clean vector graphics, crayon or marker texture, dot grid, polka dots, ruled or graph paper lines, speckled or mottled paper grain, and sparse empty compositions with only a handful of marks. Strictly no text, letters, numbers, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows or large dark colors or threatening scale contrast.`,
   // 3. 柔焦渐变：奶雾、无界渐变、羽化边缘（本来就只写画法，只拿掉了调色板那句）
   softfocus:
     `Style: dreamy soft-focus airbrushed poster illustration; abstract editorial graphic design with a gentle children's-book feeling. Use a milky background, subtle seamless gradients, translucent mist-like blending, feathered edges, powdery grain, and soft symbolic forms. Tones blend smoothly with almost no visible boundaries. Use large, soft, bulky abstract forms and rounded silhouette-like color masses. Forms should feel like simplified poster shapes, softly blurred and overlapping, rather than small detailed icons or literal objects. Strictly no text, logos, borders, faces, facial features, monsters, eyes, dark figures, black silhouettes, chase scenes, looming shapes, horror mood, heavy shadows, or threatening scale contrast.`,
@@ -126,10 +132,14 @@ export const PALETTE = {
     mild: "Palette: desaturated and cooled color fields, with a few deeper blocks; muted rather than bright.",
     dark: "Palette: deep indigo, dark wine, ink green and similar DEEP BUT STILL COLOURED fields; explicitly not pure black, and never a large flat black mass.",
   },
+  // 【这三格只许讲颜色】旧版 dark 格写的是 "darkness comes from LINE DENSITY —
+  // strokes multiply, overlap and press harder" —— 那是运笔技法，不是调色板。
+  // 扩散模型不执行技法，只对外观名词有反应，它把「密度」理解成「到处涂满」。
+  // 线的松紧已搬到 LINE，这里回归本职：什么颜色、多亮。
   doodle: {
-    warm: "Palette: light, airy tints used sparingly as small translucent accents on a pale ground.",
-    mild: "Palette: cooler, greyer tints; the paper ground itself turns faintly grey.",
-    dark: "Palette: the darkness comes from LINE DENSITY — strokes multiply, overlap and press harder, and the paper ground deepens; not from filled black areas.",
+    warm: "Palette: pale washes of soft leaf green, sky blue, cream, butter yellow and the faintest peach; everything tinted and translucent, never saturated.",
+    mild: "Palette: the washes cool and grey slightly — dusty blue, sage, pale lilac — and thin out, so more bare paper shows between them.",
+    dark: "Palette: washes nearly drained away to a cool grey-blue and pale slate; the pencil line darkens toward graphite grey. Still no black fills and no large dark masses — the page stays light.",
   },
   softfocus: {
     warm: "Palette: bright, luminous, translucent tones.",
@@ -137,6 +147,25 @@ export const PALETTE = {
     dark: "Palette: deep, cool gradient layers and darkened mist; the darkness is GRADIENT, never a hard block.",
   },
 };
+
+// ---------- 线的质感层：由 darkness 决定（目前只有 doodle 有意义）----------
+// 为什么单独一张表，不塞进 PALETTE：这是【第三根轴】，和颜色无关。
+// 线描的「暗」本来就不是颜色暗，是线乱 —— 乱线确实很适合表达糟糕的心境，这一档要保留。
+// 【但必须有上限】eval-05（舞台焦虑, darkness=0.7）整张糊成不可读的线球，
+// 因为旧措辞只说「加倍、重叠、下笔更重」，从没说停在哪。所以 dark 档里写死两条边界：
+//   一、乱的是【细线】，不是涂实涂黑的块；二、总得留几个还认得出来的小图。
+// 没有条目的风格返回空串（几何/柔焦没有「线」这一维，不要硬给它一个）。
+export const LINE = {
+  doodle: {
+    warm: "Line quality: the pencil is calm and unhurried — one soft settled stroke per form, shapes rounded and open, the small drifting marks spaced lightly.",
+    mild: "Line quality: the pencil is more restless — forms are gone over two or three times and wobble, and the small marks gather closer and start to overlap; each shape is still clearly readable on its own.",
+    dark: "Line quality: the pencil loses its calm — lines are scribbled over, retraced and tangled into knots, and the small marks swarm and overlap until the paper between them nearly closes up. Even so, keep every line THIN and grey: this is tangled pencil line, NOT filled, blacked-in or solidly shaded areas, and a few shapes must stay clearly readable.",
+  },
+};
+export function lineBlock(level, styleKey) {
+  return (LINE[styleKey] && LINE[styleKey][level]) || "";
+}
+
 // ---------- 彩色画笔：固定几支，不用取色器 ----------
 // 为什么不用取色器：扩散模型对 #4A7C59 这种精确色值反应不可靠，对「deep green」这类
 // 名字反应好得多。固定笔可以在定义时就把名字写好，不必从 hex 反推。
@@ -434,6 +463,9 @@ const RESOLVE_COMMON = `
 【其次】
 4. 用户说到的那些化解的东西，用它们自己的颜色画：水是蓝与青、光是金与奶白、同伴是明亮柔和的暖色。绝不要画成黑色剪影。
 5. 保持画风、笔触和画面的基本结构，让人认得出这是刚才那个梦。
+6. 【如果原图是线描】原来那些缠绕、打结、反复涂抹的乱线，要重新整理成流畅、清晰、一笔画成的细线：
+   同样的东西还在同样的位置，但线条平静下来了，图与图之间重新透出空白的纸。
+   绝不要把乱线涂实、涂黑或加重——化解是线条松开，不是线条变重。
 `;
 // 三档只区分【改动幅度】，不区分冷暖 —— 任何一档都必须是温馨明亮的。
 export const RESOLVE_PROMPT = {
@@ -524,6 +556,8 @@ function colourBlock(level, styleKey, userPalette) {
 export function buildScenePrompt(scene, styleText, darkness, layout, styleKey, userPalette) {
   const level = darknessLevel(darkness);
   const palette = colourBlock(level, styleKey, userPalette);
+  // 线的松紧和颜色是两根独立的轴：用户画了彩笔只夺走色相，管不到线乱不乱。
+  const line = lineBlock(level, styleKey);
   // 没草图就什么都不说，让场景自己决定构图——这样草图通道才真正起作用
   const composition = layout
     ? `Composition: arrange the scene like this — ${layout} Follow this spatial arrangement exactly; the style must not override it. Never draw outlines, sketch strokes or a diagram.\n`
@@ -533,6 +567,7 @@ export function buildScenePrompt(scene, styleText, darkness, layout, styleKey, u
       : "The mood is uneasy and shadowed; keep it dreamlike and abstract, never gory.\n";
   return `Create a new 1:1 square DreamScope image. Do not use or edit any previous image.
 ${styleText}
+${line}
 ${palette}
 ${mood}${composition}This is a 1:1 square that will later be processed by a kaleidoscope shader, so do not apply any mirror, radial symmetry or kaleidoscope effect yourself.
 Scene: ${scene}`;
@@ -663,6 +698,7 @@ async function redoOnce(imageDataURL, fix, seed) {
     model: MODEL,
     prompt: "在保持这张图的画风、配色与整体构图不变的前提下，只修正以下问题：" + fix + "。保持抽象梦境风格，画面里不要任何文字、不要人脸。",
     image: imageDataURL, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1,
+    watermark: false,                    // 见 /generate 处的说明
     ...(seed != null ? { seed } : {}),   // 同一 seed：重画是修正，不是换一张
   };
   const r = await imageFetch(IMAGE_API_BASE + "/images/generations", {
@@ -773,7 +809,9 @@ app.post("/generate", async (req, res) => {
 
     // seed：记录下来随图返回并入库——没有 seed 就无法复现，也做不了后续的实体一致性
     const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 2147483647);
-    const params = { model: MODEL, prompt, size: process.env.IMAGE_SIZE || "1024x1024", n: 1, seed };
+    // watermark:false 必须显式给 —— 【实测】不给的时候 Seedream 会在右下角烧上「AI生成」，
+    // 而这张图接着就进万花筒 shader，水印会被镜像成一圈字。这是三个出图点都要设的。
+    const params = { model: MODEL, prompt, size: process.env.IMAGE_SIZE || "1024x1024", n: 1, seed, watermark: false };
     if (!MODEL.startsWith("gpt-image")) params.response_format = "b64_json"; // StepFun 等需显式要 b64
     const result = await timed(seg, "t_image", () => imageClient.images.generate(params));
     let b64 = result.data[0].b64_json;
@@ -1205,7 +1243,7 @@ app.post("/revise", async (req, res) => {
       }
     }
 
-    const body = { model: MODEL, prompt: editPrompt, image, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1, seed };
+    const body = { model: MODEL, prompt: editPrompt, image, size: process.env.IMAGE_SIZE || "1024x1024", response_format: "b64_json", n: 1, seed, watermark: false };
     const r = await timed(seg, "t_image", () => imageFetch(IMAGE_API_BASE + "/images/generations", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + IMAGE_KEY },

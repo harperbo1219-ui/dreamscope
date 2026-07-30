@@ -1,0 +1,79 @@
+{
+  "run": "doodle-20260730-thin-line-scattered",
+  "seed": 20260728,
+  "rows": [
+    {
+      "id": "02",
+      "group": "美梦",
+      "darkness": 0,
+      "nm": false,
+      "ink": 6.8,
+      "paper": 92.1,
+      "hf": 11,
+      "old": {
+        "ink": 5.2,
+        "paper": 85.9,
+        "hf": 13.1
+      }
+    },
+    {
+      "id": "05",
+      "group": "焦虑",
+      "darkness": 0.7,
+      "nm": true,
+      "ink": 19.8,
+      "paper": 40.9,
+      "hf": 39.1,
+      "old": {
+        "ink": 24.9,
+        "paper": 59.4,
+        "hf": 35.1
+      }
+    },
+    {
+      "id": "08",
+      "group": "噩梦",
+      "darkness": 0.8,
+      "nm": true,
+      "ink": 21.1,
+      "paper": 45.3,
+      "hf": 33.2,
+      "old": null
+    },
+    {
+      "id": "12",
+      "group": "含糊",
+      "darkness": 0,
+      "nm": false,
+      "ink": 3.2,
+      "paper": 84.4,
+      "hf": 14.4,
+      "old": {
+        "ink": 16.1,
+        "paper": 71.6,
+        "hf": 36.8
+      }
+    },
+    {
+      "id": "15",
+      "group": "草图",
+      "darkness": 0,
+      "nm": false,
+      "ink": 2.8,
+      "paper": 95.4,
+      "hf": 6.7,
+      "old": {
+        "ink": 3.3,
+        "paper": 85.8,
+        "hf": 9
+      }
+    }
+  ],
+  "resolved": {
+    "id": "08",
+    "tier": "warm",
+    "ink": 26.3,
+    "paper": 34.7,
+    "hf": 42.5
+  }
+}
