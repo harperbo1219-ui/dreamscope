@@ -161,7 +161,13 @@ let filter = null;                                   // 选中的意象
   $('body').style.display = '';
 
   const p = d.profile;
-  $('span').textContent = `${p.dream_count} 个梦 · 从 ${fmt(p.first_dream_at)} 到 ${fmt(p.last_dream_at)}`;
+  // 【数页面上真正显示的那些】profile.dream_count 数的是库里所有行，包括早期
+  // 迁移进来、没有梦境原文的老图 —— 那些已经不显示了。用它当标题就会出现
+  // "52 个梦"配 29 张图的对不上。时间范围同理，按显示出来的算。
+  const shown = d.dreams || [];
+  const n = shown.length, t0 = shown.length ? shown[0].at : p.first_dream_at,
+        t1 = shown.length ? shown[shown.length - 1].at : p.last_dream_at;
+  $('span').textContent = `${n} 个梦 · 从 ${fmt(t0)} 到 ${fmt(t1)}`;
 
   drawBand(); drawMotifs(); drawMosaic(); drawTimeline();
   mountLangToggle(document.querySelector('.wrap'));

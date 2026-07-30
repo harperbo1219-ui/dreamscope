@@ -998,9 +998,16 @@ export function thinSketch(j, step = 3) {
   return strokes.length ? { w: j.w, h: j.h, bg: j.bg, strokes } : null;
 }
 
+// 【只是不显示，不删】早期从 localStorage 迁移进来的老图没有梦境原文
+// （23 条，style/series 全空，创建时间戳精确到同一秒 = 同一批迁移）。
+// 卡片上只剩一个"—"，反思页里也贡献不了任何东西。用户说「先不显示」，
+// 所以只在【读取时】过滤：行和图片文件都原样留着，改一行就能放回来。
+// 修订图和解法图【都保留原文】（已核对），不会被这条误伤。
+const hasDreamText = (r) => !!(r.raw_text && r.raw_text.trim());
+
 app.get("/gallery", (req, res) => {
   if (!needGuest(req, res)) return;
-  try { res.json({ items: listSaved(req.guestId).map(galleryRow) }); }
+  try { res.json({ items: listSaved(req.guestId).filter(hasDreamText).map(galleryRow) }); }
   catch (err) { console.error("读画廊失败:", err.message); res.status(500).json({ error: err.message }); }
 });
 
@@ -1481,10 +1488,12 @@ app.get("/reflect", async (req, res) => {
     const profile = getProfile(req.guestId);
     if (!profile) return res.json({ profile: null, dreams: [], reflection: "" });
 
+    // raw_text 必须选出来 —— hasDreamText 要用它过滤。
+    // （漏掉这一列时它对每一行都是 undefined，整个反思页会一条不剩。）
     const rows = openDB().prepare(`SELECT id, created_at, form_json, style, saved_at, series, morph_from_id,
-                                          layout, has_colour, scene, chat_json, chat_rounds
+                                          layout, has_colour, scene, chat_json, chat_rounds, raw_text
                                    FROM dreams WHERE user_id = ? ORDER BY created_at ASC`).all(req.guestId);
-    const dreams = rows.map(r => {
+    const dreams = rows.filter(hasDreamText).map(r => {
       let f = null; try { f = r.form_json ? JSON.parse(r.form_json) : null; } catch {}
       return {
         id: r.id, at: r.created_at, img: `/image/${r.id}`,
