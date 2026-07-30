@@ -173,3 +173,21 @@ function mountLangToggle(container) {
   container.appendChild(b);
   return b;
 }
+
+/**
+ * 按【指定语言】取词条。
+ *
+ * 为什么需要它：这个开关只切界面语言，但【向导对做梦的人说的话】始终跟着
+ * 梦本身的语言走（见文件顶部那条原则）。用中文讲的梦，哪怕界面切成英文，
+ * 「想聊聊这个梦吗」也该是中文——它是说给梦者听的，不是界面装饰。
+ * 语音同理：音色按念的内容挑，所以文字先对了，语音自然就对。
+ *
+ * T() 仍然管界面；TL() 只用在向导的话上。
+ */
+function TL(lang, key, ...args) {
+  const e = DICT[key];
+  if (!e) return key;
+  let s = e[lang === "en" ? 1 : 0] ?? e[0];
+  for (const a of args) s = s.replace("%s", a);
+  return s;
+}

@@ -439,9 +439,12 @@ function offerNightmare(opener,imgEl){
   pendingApproveImg=null;    // 噩梦一定要聊完；这张图不单独作为终点
   nmPendingOpener=opener; nmPendingImg=imgEl;
   nmOffer.style.display='flex';
-  nmOffer.innerHTML='<button id="nmOfferBtn" title="'+T('nmOfferTip')+'">'+T('nmOffer')+'</button>';
+  // 【跟梦的语言，不跟界面语言】这句话是【向导对做梦的人说的】，不是界面装饰。
+  // 用中文讲的梦，哪怕界面切成英文，也该用中文邀请他——语音同理，
+  // 音色是按念的内容挑的，所以文字对了语音自然就对。
+  nmOffer.innerHTML='<button id="nmOfferBtn" title="'+TL(currentLang,'nmOfferTip')+'">'+TL(currentLang,'nmOffer')+'</button>';
   document.getElementById('nmOfferBtn').onclick=()=>{ nmOffer.style.display='none'; enterNightmare(nmPendingOpener,nmPendingImg); };
-  genStatus.textContent=T('stNightmareMust');
+  genStatus.textContent=TL(currentLang,'stNightmareMust');
 }
 function hideOffer(){ nmOffer.style.display='none'; }
 let nmMode=false, nmHistory=[], nmRounds=0, nmDream='', nmImgEl=null, nmSnap=null;
@@ -675,7 +678,7 @@ async function generateDream(){
         offerNightmare(data.opener,img);          // 噩梦：如实展示 + 提供对话入口（点了才进）
         // 【无障碍】念出这个选项本身。不看字的人如果听不到，等于这个选项对他不存在——
         // 那不是尊重 offer 模式，是把他漏掉了。仍然要点才进，agency 在那一下点击上。
-        speak(T('nmOffer'));
+        speak(TL(currentLang,'nmOffer'));
       }else{
         pendingApproveImg=img;       // 待批准的底图
         const rf=data.reflection;
