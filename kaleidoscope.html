@@ -580,11 +580,20 @@ function speakLocal(text,lang){
   ttsQueue=parts.map((t,i)=>({text:t,lang,i,n:parts.length}));
   ttsSpeaking=true; speakNextLocal();
 }
+// 【音色要按「念的是什么」挑，不是按界面语言挑】
+// 语言切换只换界面，向导的回复始终跟着【梦】的语言走（这是有意的）。
+// 所以 currentLang 和真正要念的这句话经常不是同一种语言——界面中文、梦是英文时，
+// 原来会用中文音色硬念英文，那正是「英文语音很差」的一大半。
+// 判据用汉字出现与否：中文句子里夹几个英文词仍该用中文音色（神经音色本来就能读），
+// 反过来纯英文句子里不会有汉字。
+function langOfText(s){
+  return /[一-鿿㐀-䶿]/.test(String(s)) ? 'zh' : 'en';
+}
 function speak(text, lang){
   if(!ttsOn || !text || typeof speechSynthesis==='undefined') return;
   if(recording) return;              // 用户正在说话，不要插嘴（也避免麦克风听见自己）
   shutUp();
-  const L=lang||currentLang||'zh';
+  const L=lang||langOfText(text)||currentLang||'zh';
   const clean=String(text).replace(/[🌙🗣✨💫💥〰️🔮✓✦]/g,'').trim().slice(0,400);
   if(!clean) return;
   ttsSpeaking=true;
@@ -738,6 +747,9 @@ async function generateDream(){
         const rf=data.reflection;
         const tip = rf ? (rf.pass ? '自检 ✓ ｜ ' : (rf.redone ? '自检发现「'+rf.problem+'」已自动重画 ｜ ' : '自检存疑但保留 ｜ ')) : '';
         genStatus.textContent=tip+T('stReady');
+        // 【无障碍】念的是「你现在可以做什么」，不是「图好了」——和噩梦那个选项同一条理由：
+        // 不看字的人如果听不到「可以改」，对他来说修订这个功能等于不存在。
+        speak(T('spCanChange'));
       }
       if(currentEcho){ echoEl.textContent='🔮 '+currentEcho; echoEl.style.display='block';
         // 回声也念：它不是状态播报，是【内容】——「海已经是第四次出现了」这种话，
@@ -827,7 +839,9 @@ async function reviseImage(advice, mode){
       else if(mode==='shake'){
         genStatus.textContent=['〰️ 涟漪过后的样子','💫 摇过之后的样子','💥 摇散重组后的样子'][tierNow]+' — 满意点「💾 收藏」，或再摇一次';
       }
-      else { reviseCount++; if(journey) journey.revises=reviseCount; genStatus.textContent='第 '+reviseCount+'/3 次修订完成 — 满意点「💾 收藏」批准，或再说一次继续改'; }
+      else { reviseCount++; if(journey) journey.revises=reviseCount; genStatus.textContent='第 '+reviseCount+'/3 次修订完成 — 满意点「💾 收藏」批准，或再说一次继续改';
+        // 还能改就念「还能再改」；用满 3 次了就只念「可以收藏」，不许诺做不到的事
+        speak(reviseCount<3 ? T('spChanged') : T('spCanChange')); }
     };
     img.onerror=()=>{ genStatus.textContent='图加载失败'; };
     lastBaseImageURL=data.image;

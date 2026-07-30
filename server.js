@@ -1453,8 +1453,15 @@ app.get("/reflect", async (req, res) => {
 // ---------- 语音合成：Edge 神经语音（免费、无 key）----------
 // 浏览器自带的 speechSynthesis 在 macOS 上只有紧凑版音色，机器人感就是从那来的。
 // 这里返回 mp3；前端拿不到就自动退回浏览器 TTS，所以这条链路挂了也只是音质变差。
+// 【为什么英文听起来比中文差】不是音质，是【语域不对】。查微软自己的音色标签：
+//   zh-CN-XiaoxiaoNeural       Novel  | Warm
+//   en-US-AriaNeural（原来的）  News   | Positive/Confident   ← 播新闻的
+// 一个温柔的中文声配一个自信的英文主播，同一句话听感当然不是一回事。
+// 换成 AvaMultilingual：Conversation | Expressive/Caring/Pleasant/Friendly，
+// 「Caring」是离「Warm」最近的标签。而且它是 multilingual —— 中英文都能念，
+// 于是万一语言判错，也只是口音略怪，不会变成中文声硬念英文那种灾难。
 const TTS_VOICE = { zh: process.env.TTS_VOICE_ZH || "zh-CN-XiaoxiaoNeural",
-                    en: process.env.TTS_VOICE_EN || "en-US-AriaNeural" };
+                    en: process.env.TTS_VOICE_EN || "en-US-AvaMultilingualNeural" };
 const ttsCache = new Map();          // 同一句话不重复合成（开场白、固定提示会重复出现）
 app.get("/tts", async (req, res) => {
   const text = String(req.query.text || "").slice(0, 400).trim();

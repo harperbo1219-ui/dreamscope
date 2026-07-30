@@ -84,6 +84,15 @@ const DICT = {
   stMorphing:   ["✨ 解法梦境已生成 —— 左边正在循环播放这个梦的变化。点「💾 收藏」，它就进入万花筒",
                  "✨ The resolution is here — the change is looping on the left. Press Keep and it enters the kaleidoscope"],
   stSavedOnly:  ["✓ 已收藏（点画廊可重新展开）", "✓ Kept (open it again from the gallery)"],
+
+  // ---- 【只用来念的文案】不显示在屏幕上 ----
+  // 为什么不直接念 stReady / 修订完成那几句：那些是【状态播报】（"底图已生成"、
+  // "第 2/3 次修订完成"），用户明确说过语音不要报这种。语音的职责是让不看字的人
+  // 也知道【现在可以做什么选择】—— 所以这里只说选项，一个字都不提图好了没好。
+  spCanChange:  ["想改就直接说出来要改什么，满意就收藏它",
+                 "Just say what you'd like changed — or keep it if you like it"],
+  spChanged:    ["改好了。可以再说一次要改什么，也可以现在收藏",
+                 "Changed. Say another change, or keep it now"],
   stNoBase:     ["先生成或载入一张底图，再收藏", "Generate or load an image first"],
   stErr:        ["出错了：", "Something went wrong: "],
   stKeyHint:    ["提醒一次：你的梦挂在这台设备的一串身份字上。点「🪞 你记录过的梦」可以看到并抄走它——换设备或清缓存前记得带上。",
