@@ -969,7 +969,25 @@ async function loadGallery(){
     if(!r.ok) throw new Error(d.error||'读画廊失败');
     gallery=d.items||[];
     renderGallery();
+    showOpeningImage();
   }catch(e){ console.error('读画廊失败:',e); galStatus('读画廊失败：'+e.message,true); }
+}
+// 开场画面：换成画廊里最近的那张梦，而不是一团随机噪声。
+// 【为什么不在启动时直接等画廊】那要一个网络往返，期间页面是空的。
+// 所以仍然先用 randomTexture() 瞬时占住，等画廊回来再换掉。
+// 【两道闸】lastBaseImageURL 只被生成/修订/画廊点击/拖图写过，开场时是 null。
+// 不是 null 就说明用户已经在用了 —— 这时候绝不能把他的画面抢走。
+// 图片本身也是异步的，onload 回来时得【再确认一次】：网络慢的时候，
+// 用户完全可能在这几秒里已经生成了一张新的。
+// 【不写 lastBaseImageURL】开场图只是画面，不是"载入的一张梦"。
+// 写了的话「收藏」会以为有东西可存，但它没有 dreamId，只会撞出一句莫名其妙的报错。
+function showOpeningImage(){
+  if(lastBaseImageURL!==null) return;
+  const g=gallery[0];              // /gallery 按 saved_at 倒序，第一条就是最近收藏的
+  if(!g||!g.img) return;
+  const img=new Image();
+  img.onload=()=>{ if(lastBaseImageURL===null) setBoth(img); };
+  img.src=g.img;
 }
 function galStatus(msg,bad){
   let el=document.getElementById('galMsg');
