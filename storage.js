@@ -104,6 +104,10 @@ const ADDED_COLUMNS = [
   ["dreams", "morph_from_id", "TEXT"],
   ["dreams", "chat_json", "TEXT"],
   ["dreams", "chat_rounds", "INTEGER"],
+  // 语音输入的梦没有标点，读起来很累。收藏时补一版带标点的【另存一列】，
+  // 【绝不覆盖 raw_text】—— 那是用户自己说出来的原话，是这个作品的底本，
+  // 任何加工都只能放旁边。NULL = 没加工过（打字输入的梦本来就有标点）。
+  ["dreams", "display_text", "TEXT"],
   ["metrics", "has_colour", "INTEGER"],
 ];
 
@@ -298,10 +302,10 @@ export function markSaved(id, userId, extra = {}) {
   const row = d.prepare("SELECT * FROM dreams WHERE id = ? AND user_id = ?").get(id, userId);
   if (!row) return null;
   // 收藏时可能带上生成之后才产生的东西（修订史、噩梦系列的首帧等）
-  d.prepare("UPDATE dreams SET saved_at = ?, tags = COALESCE(?, tags), scene = COALESCE(?, scene) WHERE id = ?")
+  d.prepare("UPDATE dreams SET saved_at = ?, tags = COALESCE(?, tags), scene = COALESCE(?, scene), display_text = COALESCE(?, display_text) WHERE id = ?")
     .run(nowMs(),
       extra.tags ? (Array.isArray(extra.tags) ? JSON.stringify(extra.tags) : String(extra.tags)) : null,
-      extra.scene ?? null, id);
+      extra.scene ?? null, extra.displayText ?? null, id);
   return getDream(id);
 }
 /** 所有权校验：跨用户读图/删图一律当作不存在，不泄露「这个 id 存在」这件事 */

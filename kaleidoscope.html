@@ -203,7 +203,12 @@ function randomTexture(){
   }
   return c;
 }
-function setBoth(src){ stageK.setImage(src); stageS.setImage(src); }
+// 【换图必先撤掉蜕变遮罩】否则新图会被盖在下面看不见 —— 实测过的 bug：
+// 从画廊点开一条噩梦蜕变之后，再点任何一条别的梦，图确实换了、状态栏也说"已展开"，
+// 但左格仍然显示着上一条的噩梦叠加层，看起来就像"点了没反应"。
+// 放在 setBoth 里而不是在每个调用点补一句：所有换左格图片的路径都经过这里，
+// 这样以后新增入口也不会漏。蜕变自己走的是 mp* 那套，不经过 setBoth，不会被误伤。
+function setBoth(src){ if(typeof hideMorphInPlace==='function') hideMorphInPlace(); stageK.setImage(src); stageS.setImage(src); }
 // 生成后「门控」：底图先只显示在左边，点收藏批准后右边万花筒才展开
 let pendingApproveImg=null;
 const BLANK_TEX=(()=>{ const c=document.createElement('canvas'); c.width=c.height=4; return c; })();

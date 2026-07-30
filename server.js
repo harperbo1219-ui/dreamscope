@@ -969,7 +969,10 @@ app.post("/tag", async (req, res) => {
 // 前端不再自己存图。列表走 /gallery（只回元数据，不回图片字节），
 // 图片走 /image/:id（按真实 MIME 发）。
 const galleryRow = (r) => ({
-  id: r.id, t: r.saved_at || r.created_at, dream: r.raw_text || "",
+  // 画廊显示带标点的那版（语音输入的梦收藏时补过标点）；没有就退回原话。
+  // raw_text 永远原样保留，rawDream 一并回传，需要原话的地方仍拿得到。
+  id: r.id, t: r.saved_at || r.created_at,
+  dream: r.display_text || r.raw_text || "", rawDream: r.raw_text || "",
   scene: r.scene || "", style: r.style || null, seed: r.seed,
   tags: r.tags ? JSON.parse(r.tags) : [], layout: r.layout || null,
   hasColour: r.has_colour === 1,
@@ -1011,10 +1014,52 @@ app.post("/gallery/:id/chat", (req, res) => {
     res.json({ ok: true });
   } catch (e) { console.error("写对话记录失败:", e.message); res.status(500).json({ error: e.message }); }
 });
-app.post("/gallery/:id/save", (req, res) => {
+// ---------- 语音输入的梦：收藏时补标点 ----------
+// 语音识别不给标点，一整段没有停顿的字在画廊里几乎读不下去。
+// 【三条硬规矩】写进 prompt 也写在这里，因为它们是这个功能能不能被信任的全部：
+//   一、一个字都不许改、不许加、不许删、不许调顺序——只能插入标点和换行；
+//   二、结果与原文「去掉标点后」必须逐字相同，不同就整个丢弃、退回原文；
+//   三、失败一律静默退回原文，绝不让收藏因为排版失败而失败。
+// 只加工副本 display_text，raw_text 永远是用户自己说出来的那句。
+const PUNCT_RE = /[，。！？；：、,.!?;:…—\n]/;
+const stripPunct = (s) => String(s).replace(/[\s，。！？；：、,.!?;:"'“”‘’()（）—…·\-]/g, "");
+export function needsPunctuation(text) {
+  const t = String(text || "").trim();
+  if (t.length < 12) return false;                    // 太短，加不加都一样
+  const marks = (t.match(new RegExp(PUNCT_RE, "g")) || []).length;
+  return marks / t.length < 0.02;                     // 基本没有停顿符号 = 多半是语音输入
+}
+async function punctuate(text) {
+  if (!needsPunctuation(text)) return null;
+  const system = `给下面这段口述的梦境加上标点，让它读起来顺畅。
+【绝对禁止】增删或改动任何一个字、任何一个词，也不许调整语序、不许分段改写、不许修正错别字或语病。
+你唯一被允许做的事是【插入标点符号】（，。！？、；：）。
+把它当作给一段录音转写稿断句：字一个不动，只补停顿。
+只返回加好标点的那段话，不要引号，不要解释。`;
+  try {
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "system", content: system }, { role: "user", content: String(text).slice(0, 800) }],
+      temperature: 0,
+    });
+    const out = String(r.choices[0].message.content || "").trim();
+    // 【校验】去掉标点后必须逐字相同，否则说明它改了字——宁可不加标点，也不能篡改用户的原话
+    if (!out || stripPunct(out) !== stripPunct(text)) {
+      console.log("补标点被否决（字被改动了），保留原文:", String(text).slice(0, 20));
+      return null;
+    }
+    return out;
+  } catch (e) { console.error("补标点失败，保留原文:", e.message); return null; }
+}
+
+app.post("/gallery/:id/save", async (req, res) => {
   if (!needGuest(req, res)) return;
   try {
-    const row = markSaved(req.params.id, req.guestId, { tags: req.body?.tags, scene: req.body?.scene });
+    // 先补标点再落库：只对没标点的（≈语音输入）动手，失败/被否决都退回 null＝不写
+    const cur = getDream(req.params.id);
+    const displayText = (cur && cur.user_id === req.guestId && !cur.display_text)
+      ? await punctuate(cur.raw_text) : null;
+    const row = markSaved(req.params.id, req.guestId, { tags: req.body?.tags, scene: req.body?.scene, displayText });
     if (!row) return res.status(404).json({ error: "没有这个梦" });
     res.json({ ok: true, item: galleryRow(row) });
   } catch (err) { console.error("收藏失败:", err.message); res.status(500).json({ error: err.message }); }
