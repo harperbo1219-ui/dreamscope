@@ -24,3 +24,4 @@ evals/results/shots/
 data/
 data/backups/
 resolve-shadow.jsonl
+scene-shadow.jsonl

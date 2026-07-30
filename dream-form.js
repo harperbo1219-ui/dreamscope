@@ -91,6 +91,17 @@ function cleanEntity(e) {
   return { name, kind, look, count: Math.round(count) };
 }
 
+// 一幕的校验。整条丢弃比留一条半残的好 —— 半残的幕会变成一张没人看得懂的图。
+export function cleanScene(x) {
+  if (!x || typeof x !== "object") return null;
+  const valence = clamp(x.valence, -1, 1), intensity = clamp(x.intensity, 0, 1);
+  if (valence === null || intensity === null) return null;
+  const setting = (typeof x.setting === "string" && x.setting.trim()) ? x.setting.trim() : "unclear";
+  const gist = typeof x.gist === "string" ? x.gist.trim() : "";
+  const entities = Array.isArray(x.entities) ? x.entities.map(cleanEntity).filter(Boolean).slice(0, 3) : [];
+  return { setting, entities, valence, intensity, gist };
+}
+
 // 校验 + 归一化。返回 null 表示不可用（触发重试/兜底）。
 export function validateForm(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -139,13 +150,17 @@ export async function extractDream(dreamText, client = _client) {
   return { ...FALLBACK };
 }
 
+// 「多负才算噩梦」这条线【只写一处】—— routeDream 和 routeScenes 共用。
+// 分成两处的话，总体判成噩梦、逐幕却一幕都不是（或反过来）迟早会发生。
+export const NIGHTMARE_VALENCE = -0.3;
+
 // —— 唯一做分支决策的地方。纯函数，无 LLM 调用。所有阈值只在这里出现。——
 // offer 模式：对话入口对【所有噩梦】显示，用户点了才进（无代价）。因此 offerChatGuide 不再用 intensity 阈值筛，
 // 只跟 useNightmareStyle 走。intensity 只剩一个用途——darkness 这个 dial。
 // 曾经有过 chatGuideLatched“闩锁”，但 /generate 从不传 session 状态进来，它永远不生效 —— 已删除。
 // 门只有这一个来源：前端直接用 /generate 回传的 offerChatGuide，不再靠 opener 字符串是否为空隐式判断。
 export function routeDream(form, session = {}) {
-  const dark = form.valence < -0.3;
+  const dark = form.valence < NIGHTMARE_VALENCE;
   return {
     // dials —— 进 prompt 的数值（intensity 只在这里用）
     darkness: dark ? form.intensity : 0,
@@ -155,6 +170,54 @@ export function routeDream(form, session = {}) {
     offerChatGuide: dark,   // 所有噩梦都提供对话入口
     callRecallEcho: (session.galleryCount || 0) >= 2,
   };
+}
+
+// ============================================================
+//  routeScenes —— 长梦分镜：模型提议怎么分，【这里裁定真的画几张】
+//
+//  为什么要拆成两半：分镜是纯粹的成本决策。模型多切一幕，就是多 40 秒、多一次
+//  出图费用。让模型自己决定画几张，等于把预算交给一个没有预算概念的东西。
+//  所以模型只产出 scenes[]（它擅长的：哪里换了画面），这里用纯函数裁定
+//  ——和 routeDream / routeResolve / resolveWarmth 一个待遇：阈值只出现在这里、能穷举测试。
+//
+//  ⚠️【当前是影子模式】routeScenes 的结果只写日志，不驱动任何东西。
+//     出图路径一个字没改，仍然是"一个梦一张图"。
+//     先攒真实数据回答三个问题，再决定值不值得建：
+//       一、多画面的梦到底占多少？（占比太低就不值得这套机器）
+//       二、平均几幕？（决定 SCENE_MAX_DRAWN 定几）
+//       三、"只有一幕是噩梦"的比例？（这个数直接决定 per-scene darkness 值不值得做）
+// ============================================================
+export const SCENE_MAX_PROPOSED = 5;    // 模型最多允许提议几幕（再多就是在凑数）
+export const SCENE_MAX_DRAWN = 3;       // 【真的会画几张】—— 成本闸门，一次全出时墙钟 = 最慢那张
+export const SCENE_MIN_CONFIDENCE = 0.5; // 读不懂的梦不许分镜：切出来的每一幕都是瞎猜
+export const SCENE_MIN_GIST = 6;        // gist 太短 = 没说清这一幕在讲什么，画不出来
+
+export function routeScenes(form) {
+  const f = form || {};
+  const proposed = Array.isArray(f.scenes) ? f.scenes : [];
+  const out = (multi, scenes, reason) => ({
+    multi, drawn: multi ? scenes.length : 1, proposed: proposed.length, reason, scenes,
+    // 逐幕的暗度，和 routeDream 同一条线。这是分镜最有价值的一条：
+    // 四幕温馨 + 一幕可怕的梦，现在只能一刀切压暗整张。
+    nightmareScenes: scenes.filter(s => s.valence < NIGHTMARE_VALENCE).length,
+  });
+  if (!proposed.length) return out(false, [], "模型没给 scenes");
+  if ((f.confidence ?? 0) < SCENE_MIN_CONFIDENCE) return out(false, [], "confidence 太低，不敢分");
+
+  // 说不清地点、或没说清这一幕在讲什么的，画不出来 —— 丢掉
+  const usable = proposed.filter(s => s.setting && s.setting !== "unclear" && (s.gist || "").length >= SCENE_MIN_GIST);
+  if (usable.length < 2) return out(false, [], `可画的幕只有 ${usable.length} 个`);
+
+  // 连着两幕在同一个地点 = 画面没换，合并。
+  // （模型很爱把"在同一个房间里先后发生的两件事"切成两幕，那出来会是两张几乎一样的图。）
+  const merged = [];
+  for (const s of usable) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.setting.toLowerCase() === s.setting.toLowerCase()) continue;
+    merged.push(s);
+  }
+  if (merged.length < 2) return out(false, [], "合并同地点之后只剩一幕");
+  return out(true, merged.slice(0, SCENE_MAX_DRAWN), "分镜");
 }
 
 // ============================================================
@@ -209,4 +272,80 @@ export function routeResolve(form, turnsUsed = 0, userText = "") {
     userValence: f.userValence,
     evidence: ev,
   };
+}
+
+// ============================================================
+//  extractScenes —— 分镜提取，【独立一次调用】
+//
+//  ⚠️ 为什么不塞进 extractDream 那一次调用里（我先那么做了，然后测出问题）：
+//     只是在同一个 schema 上多加一个 scenes 字段，就把固定集 06
+//    「一个人在空荡荡的地铁站等车」从 valence -0.5 推到 -0.2，
+//     跨过 -0.3 那条线，噩梦变成了平常 —— 连跑三次都一样，是稳定漂移不是噪声。
+//     影子模式的全部前提是【行为一个字不改】，这就已经违反了。
+//     所以拆成独立调用：主表单的 prompt 和 schema 一个字节没动，永远不会被影响。
+//  代价（实测，不是估的）：多一次 gpt-4o-mini 调用，和 extractDream 并发跑，
+//     所以墙钟取两者的 max 而不是和。t_extract 从 2.5 秒变成 5.5 秒 —— 分镜那次
+//     输出更长所以更慢。整条 /generate 87 秒里多了约 3 秒，3.4%。
+//     不是"基本不变"，但也远不是加一次串行调用的代价。
+// ============================================================
+export const SCENES_PROMPT = `你在读一段梦境记录，只做一件事：把它切成【几个能各自画成一张画的场面】，按梦里发生的先后顺序。
+
+切的依据是【画面会不会换】：换了地方、时间跳了、出现了完全不同的人或事、情绪明显转折 —— 才算新的一幕。
+【绝大多数梦只有一幕】同一个地方发生的连续的事，不管说了多少句，都是一幕。宁可少切，不要凑数。
+
+每一幕：
+- setting：这一幕的地点，2-6 个英文单词；说不清就 "unclear"
+- entities：这一幕里出现的具体对象，最多 3 个。每个含 name（保留原语言）、kind（person/animal/creature/object）、look（1-6 个英文单词，只写梦里提到的）、count
+- valence：-1 到 1，【这一幕自己的】情绪。衡量的是梦者在这一幕里的感受，不是词面吓不吓人。
+  一个梦完全可能前四幕温馨、只有第五幕可怕 —— 那就只有第五幕是负的。
+- intensity：0 到 1，这一幕的情绪强度
+- gist：这一幕在讲什么，一句话，用梦境原文的语言
+
+只有一幕时也要返回，数组里放一个元素。最多 5 幕。
+严格只返回 JSON：{"scenes":[...]}`;
+
+const SCENE_ITEM = {
+  type: "object", additionalProperties: false,
+  required: ["setting", "entities", "valence", "intensity", "gist"],
+  properties: {
+    setting: { type: "string" },
+    entities: {
+      type: "array",
+      items: {
+        type: "object", additionalProperties: false,
+        required: ["name", "kind", "look", "count"],
+        properties: {
+          name: { type: "string" },
+          kind: { type: "string", enum: ["person", "animal", "creature", "object"] },
+          look: { type: "string" },
+          count: { type: "integer" },
+        },
+      },
+    },
+    valence: { type: "number" },
+    intensity: { type: "number" },
+    gist: { type: "string" },
+  },
+};
+export const SCENES_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["scenes"],
+  properties: { scenes: { type: "array", items: SCENE_ITEM } },
+};
+
+/** 失败一律返回 []，绝不抛 —— 影子功能不许拖累主流程。 */
+export async function extractScenes(text, client = _client) {
+  if (!client || !String(text || "").trim()) return [];
+  try {
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "system", content: SCENES_PROMPT }, { role: "user", content: String(text).slice(0, 1200) }],
+      response_format: { type: "json_schema", json_schema: { name: "dream_scenes", schema: SCENES_SCHEMA, strict: true } },
+      temperature: 0,
+    });
+    const raw = JSON.parse(r.choices[0].message.content);
+    return Array.isArray(raw.scenes) ? raw.scenes.map(cleanScene).filter(Boolean).slice(0, SCENE_MAX_PROPOSED) : [];
+  } catch (e) {
+    console.error("extractScenes 失败（影子功能，静默）:", e.message);
+    return [];
+  }
 }

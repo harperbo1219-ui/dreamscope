@@ -2,7 +2,7 @@ import express from "express";
 import { appendFileSync } from "fs";
 import { Readable } from "stream";
 import OpenAI from "openai";
-import { initDreamForm, extractDream, routeDream, routeResolve } from "./dream-form.js";
+import { initDreamForm, extractDream, extractScenes, routeDream, routeResolve, routeScenes } from "./dream-form.js";
 // 图片格式嗅探独立成模块：storage.js 也要用，放这里会循环依赖
 import { sniffImage, dataURL } from "./imgtype.js";
 import { synth } from "./edge-tts.js";
@@ -69,16 +69,41 @@ function logShadow(dream, isNM, form, route) {
   } catch (e) { console.error("shadow 写入失败:", e.message); }
 }
 
+// 分镜影子日志：只记录，【不驱动任何东西】。出图路径一个字没改，仍然是一个梦一张图。
+// 攒真实数据回答三个问题，再决定这套机器值不值得建：
+//   一、多画面的梦占多少？  二、平均几幕？  三、"只有一幕是噩梦"的占多少？
+// 成本：extract 那次调用多返回一个字段，零额外调用、零额外延迟。
+function logScenes(dream, form, route, scenes) {
+  try {
+    const r = routeScenes({ ...form, scenes });
+    appendFileSync("scene-shadow.jsonl", JSON.stringify({
+      at: new Date().toISOString(), dream: String(dream).slice(0, 160),
+      confidence: form.confidence, language: form.language,
+      whole: { valence: form.valence, intensity: form.intensity, nightmare: route.useNightmareStyle },
+      proposed: r.proposed, drawn: r.drawn, multi: r.multi, reason: r.reason,
+      nightmareScenes: r.nightmareScenes,
+      // 【只有一幕是噩梦】的情形单独标出来 —— 它直接决定 per-scene darkness 值不值得做
+      mixedMood: r.multi && r.nightmareScenes > 0 && r.nightmareScenes < r.drawn,
+      scenes: r.scenes.map(s => ({ setting: s.setting, valence: s.valence, intensity: s.intensity, gist: s.gist.slice(0, 60) })),
+    }) + "\n");
+    if (r.multi) console.log(`[分镜影子] ${r.proposed} 幕提议 → ${r.drawn} 幕可画 | 其中噩梦 ${r.nightmareScenes} 幕 | ${String(dream).slice(0, 24)}`);
+  } catch (e) { console.error("分镜影子写入失败:", e.message); }
+}
+
 // 步骤1：按模式产出 { isNightmare }（下游只读这个）；shadow 模式额外跑 extract 并记录，但仍由 classify 驱动
 async function step1Classify(dream, galleryCount) {
   if (DREAM_EXTRACT === "on") {
-    const form = await extractDream(dream);
+    // 【并发】分镜是独立一次调用，和主提取同时发 —— 墙钟不变（两条都是 ~2.5 秒）
+    const [form, scenes] = await Promise.all([extractDream(dream), extractScenes(dream)]);
     const route = routeDream(form, { galleryCount });
+    logScenes(dream, form, route, scenes);   // 影子：只写日志，不改下面返回的任何东西
     return { isNightmare: route.useNightmareStyle, form, route };
   }
   if (DREAM_EXTRACT === "shadow") {
-    const [isNM, form] = await Promise.all([classifyDream(dream), extractDream(dream)]);
-    logShadow(dream, isNM, form, routeDream(form, { galleryCount }));
+    const [isNM, form, scenes] = await Promise.all([classifyDream(dream), extractDream(dream), extractScenes(dream)]);
+    const rd = routeDream(form, { galleryCount });
+    logShadow(dream, isNM, form, rd);
+    logScenes(dream, form, rd, scenes);
     return { isNightmare: isNM };   // classify 驱动管线，extract 只观察
   }
   return classifyDream(dream);
