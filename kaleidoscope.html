@@ -73,6 +73,9 @@
   .gal-imgs{position:relative;width:100%;aspect-ratio:1/1;border-radius:8px;overflow:hidden;background:#0d0e14}
   .gal-imgs img{width:100%;height:100%;object-fit:cover;display:block}
   .gal-imgs .gal-kale{position:absolute;right:5px;bottom:5px;width:48%;height:48%;border-radius:50%;border:1px solid var(--line);background:transparent;object-fit:contain}
+  /* 你画的那几笔：钉在左下角，点一下能放大看 */
+  .gal-imgs .gal-sketch{position:absolute;left:5px;bottom:5px;width:38%;height:38%;border-radius:6px;
+    border:1px solid var(--line);object-fit:contain;background:#e9e7df;cursor:zoom-in;box-shadow:0 2px 6px rgba(0,0,0,.4)}
   .gal-dream{margin-top:7px;font-size:11px;line-height:1.45;color:var(--ink);max-height:48px;overflow:hidden}
   /* 回声：画廊旧梦的意象呼应，一行淡淡的话 */
   .echo{font-size:12px;line-height:1.6;color:var(--accent);text-align:center;max-width:min(92vw,620px);font-style:italic}
@@ -1068,18 +1071,54 @@ const STYLE_ORDER = ['geometric','doodle','softfocus'];
 const STYLE_NAME = { geometric:'styleGeo', doodle:'styleDoodle', softfocus:'styleSoft' };
 function fmtDate(t){ if(!t) return ''; const d=new Date(t), p=n=>String(n).padStart(2,'0');
   return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; }
+// ---------- 把存下来的笔迹画回一张小图 ----------
+// 【不需要另存图片】草图本来就是矢量的：画布尺寸 + 每笔的颜色/粗细/点列，
+// 服务端原样回传，这里任意尺寸重画。以前画廊完全不显示它，
+// sketch_json 只被拿去算了个调色板——用户画的那几笔等于存了但看不见。
+function sketchThumb(j, size=128){
+  if(!j || !Array.isArray(j.strokes) || !j.strokes.length) return '';
+  const c=document.createElement('canvas'); c.width=c.height=size;
+  const g=c.getContext('2d'); const k=size/(j.w||512);
+  g.fillStyle=j.bg||'#e9e7df'; g.fillRect(0,0,size,size);
+  g.lineCap='round'; g.lineJoin='round';
+  for(const st of j.strokes){
+    const p=st.p||[]; if(!p.length) continue;
+    g.strokeStyle=st.c||'#15171f'; g.lineWidth=Math.max(1,(st.w||6)*k);
+    g.beginPath(); g.moveTo(p[0][0]*k, p[0][1]*k);
+    for(let i=1;i<p.length;i++) g.lineTo(p[i][0]*k, p[i][1]*k);
+    if(p.length===1) g.lineTo(p[0][0]*k+0.01, p[0][1]*k);   // 单点也要画得出来
+    g.stroke();
+  }
+  return c.toDataURL();
+}
+// 放大看草图：一层遮罩，点哪都关掉。只重画一次，不改任何状态。
+// 【按大尺寸重画，不是把缩略图拉大】—— 笔迹是矢量的，放大就该真的更清楚；
+// 拿 128px 的缩略图去铺满屏幕会糊，那等于白存了矢量。
+function showSketchBig(j){
+  const src=sketchThumb(j, 768);
+  const old=document.getElementById('skBig'); if(old) old.remove();
+  const d=document.createElement('div'); d.id='skBig';
+  d.style.cssText='position:fixed;inset:0;z-index:99;background:rgba(10,10,14,.82);display:flex;'+
+    'align-items:center;justify-content:center;cursor:zoom-out';
+  d.innerHTML='<img src="'+src+'" alt="你画的草图" '+
+    'style="width:min(78vw,78vh);height:min(78vw,78vh);object-fit:contain;border-radius:14px;background:#e9e7df">';
+  d.addEventListener('click',()=>d.remove());
+  document.body.appendChild(d);
+}
 let seriesInfo={};   // i -> {pos,size}：同系列里第几张/共几张
 function cardHTML(i){
   const g=gallery[i];
   const si=seriesInfo[i];
   const badge=(si&&si.size>1)?`<span class="gal-series">🧵 续${si.pos}/${si.size}</span>`:'';
   const morphBadge = g.morphFrom ? `<span class="gal-morph">🎞 蜕变</span>` : '';
+  const thumb = g.sketch ? sketchThumb(g.sketch) : '';
+  const sk = thumb ? `<img class="gal-sketch" data-sketch="${i}" src="${thumb}" alt="你画的草图" title="你为这个梦画的草图（点击放大）">` : '';
   // 卡片上留下的唯一文字就是【你当初说的那个梦】——标签已经不存也不显示了。
   // 全文进 title，鼠标停住能看完；卡面截断只是为了排版。
   const full=String(g.dream||'').trim();
   return `<div class="gal-card" data-i="${i}" title="${esc(full)||'（没有留下原文）'}">
       <button class="gal-del" data-del="${i}" title="删除这条">×</button>
-      <div class="gal-imgs"><img src="${g.img}" alt="收藏的底图">${badge}${morphBadge}</div>
+      <div class="gal-imgs"><img src="${g.img}" alt="收藏的底图">${sk}${badge}${morphBadge}</div>
       <div class="gal-dream">${esc(full)||'—'}</div>
       <div class="gal-date">${fmtDate(g.t)}</div>
     </div>`;
@@ -1153,6 +1192,9 @@ async function saveCurrent(){
 }
 // 点画廊里的图 -> 重新载入为底图，万花筒重新展开
 galEl.addEventListener('click', e=>{
+  // 草图缩略图：点了放大看，【不要】顺带把这个梦重新载回去
+  const sk=e.target.closest('.gal-sketch');
+  if(sk){ e.stopPropagation(); const gg=gallery[+sk.dataset.sketch]; if(gg&&gg.sketch) showSketchBig(gg.sketch); return; }
   const del=e.target.closest('.gal-del');
   if(del){ e.stopPropagation(); const i=+del.dataset.del; const g=gallery[i];
     if(g && confirm('删除这条收藏？图片文件也会一起删掉，不可恢复。')){

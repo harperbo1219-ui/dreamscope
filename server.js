@@ -980,8 +980,23 @@ const galleryRow = (r) => ({
   morphFrom: r.morph_from_id ? `/image/${r.morph_from_id}` : null,
   // palette 不存，读的时候从 sketch_json 现算
   palette: r.sketch_json ? sketchPalette(JSON.parse(r.sketch_json)).palette : [],
+  // 草图：把笔迹本身回传，前端画成缩略图。【不另存一张图片】——
+  // 笔迹是矢量的（画布尺寸 + 每笔的颜色/粗细/点列），任何尺寸都能重画出来。
+  sketch: r.sketch_json ? thinSketch(JSON.parse(r.sketch_json)) : null,
   img: `/image/${r.id}`,
 });
+// 抽稀：实测一笔能有 229 个点，而画廊缩略图只有 ~96px。
+// 每 3 个点取 1 个肉眼看不出差别，payload 少三分之二。首尾必须保留，否则笔画会缩短。
+export function thinSketch(j, step = 3) {
+  if (!j || !Array.isArray(j.strokes)) return null;
+  const strokes = j.strokes.map(s => {
+    const p = Array.isArray(s.p) ? s.p : [];
+    const kept = p.filter((_, i) => i % step === 0);
+    if (p.length && kept[kept.length - 1] !== p[p.length - 1]) kept.push(p[p.length - 1]);
+    return { c: s.c, w: s.w, p: kept };
+  }).filter(s => s.p.length);
+  return strokes.length ? { w: j.w, h: j.h, bg: j.bg, strokes } : null;
+}
 
 app.get("/gallery", (req, res) => {
   if (!needGuest(req, res)) return;
