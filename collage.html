@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DreamScope · 全部梦境</title>
+<style>
+  :root{ --ink:#2a2a30; --dim:#8d8d97; --line:#dcdad3; --paper:#f2f0ea; }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);
+       font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
+  .wrap{max-width:1500px;margin:0 auto;padding:26px 22px 60px}
+  .bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:18px}
+  h1{font-size:19px;margin:0;font-weight:600;letter-spacing:.02em}
+  a,button{font:inherit}
+  a{color:var(--dim);text-decoration:none}
+  a:hover{color:var(--ink)}
+  button{padding:8px 16px;border-radius:999px;border:1px solid var(--line);
+         background:#fff;color:var(--ink);cursor:pointer}
+  button:hover{border-color:var(--dim)}
+  button:disabled{opacity:.45;cursor:default}
+  .msg{color:var(--dim);font-size:13px}
+  /* 画布本身不带任何刻度/图例 —— 页面上这些字不会进导出的 PNG */
+  #cv{width:100%;height:auto;display:block;border-radius:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <a href="/">← 回到装置</a>
+    <h1>全部梦境</h1>
+    <button id="bPng" disabled>导出高清 PNG</button>
+    <span class="msg" id="msg">读取中…</span>
+  </div>
+  <canvas id="cv"></canvas>
+</div>
+
+<script>
+// ============================================================
+//  全部梦境 · 拼贴
+//
+//  横轴 = 时间，纵轴 = valence（负在下、正在上），块的大小 = intensity。
+//  【不画任何坐标轴、数字、图例】—— 要的是一张画，不是一张图表。
+//  位置本身承载信息：看得出哪段时间的梦沉在下面、哪段浮在上面，
+//  但不给刻度，就不会有人去"读数"。
+//
+//  数据源：/reflect（纯读接口）。
+//  ⚠️ 不是 localStorage —— 存储层搬到服务端之后前端一张图都不存了
+//     （persistGallery 现在是空函数）。而且 /gallery 不回 valence/intensity，
+//     纵轴和大小都拿不到；/reflect 正好全有。存储层一个字节没动。
+// ============================================================
+
+// ---- 可调的几个数：全部集中在这里 ----
+// 这几个值是量出来调的，不是拍的。第一版块中位 123px、最近邻中位 26px，
+// 看着却是一堆孤零零的圆点 —— 因为最近邻【最大】447px：块在几个时间点上挤成团，
+// 团与团之间是大片空白。所以要动的不是"块再大点"，是下面 TIME_MIX 那一条。
+const W = 1700, H = 1020;          // 屏上渲染尺寸（导出时整体乘 EXPORT_SCALE）
+const PAD_X = 90;
+const SIZE_MIN = 0.20, SIZE_MAX = 0.40;   // 块的边长占可用高度的比例，按 intensity 插值
+const FEATHER = 0.38;              // 羽化半径占块半径的比例：越大越糊、越容易连成一片
+const JITTER_Y = 26;               // 纵向的一点点抖动，避免同 valence 的块排成一条直线
+// 35 个梦只落在 15 天里、横跨五个月 —— 严格线性的时间轴必然是"几簇 + 大片空白"。
+// 0 = 纯线性时间，1 = 纯排名（沿横轴均匀铺开）。取 0.6：
+// 仍然严格保持先后顺序（左边一定更早），但把空白压掉，让它读成一张画。
+// 反正画面上没有刻度，没人能"读数"，那种精确本来也没人受益。
+const TIME_MIX = 0.6;
+const DAY_SPREAD = 0.16;           // 同一天的梦最多摊到画面宽度的这个比例（实测单日最多挤了 12 个）
+const VSQUEEZE = 0.86;             // valence 映射压一点，别让最上/最下那排贴着边
+const EXPORT_SCALE = 4;            // 导出倍数：1700×1020 → 6800×4080
+const BG = "#f2f0ea";
+
+const cv = document.getElementById('cv'), msg = document.getElementById('msg'), bPng = document.getElementById('bPng');
+let items = [];   // {img, x, y, size}  —— 算好的版面，屏幕和导出共用同一份
+
+const lerp = (a, b, t) => a + (b - a) * t;
+// 确定性抖动：同一批数据每次打开位置都一样，不用 Math.random
+// （否则导出两次得到两张不同的画，投稿时说不清哪张是哪张）
+function hash01(str){
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return ((h >>> 0) % 10000) / 10000;
+}
+
+async function load(){
+  const r = await fetch('/reflect');
+  const d = await r.json();
+  const all = d.dreams || [];
+  if (!all.length) { msg.textContent = '还没有梦。'; return; }
+
+  // 修订行没有 form_json，也就没有 valence/intensity。它们【属于同一个梦】，
+  // 所以继承同系列里有坐标的那一条 —— 改过三次的梦于是聚成更密的一团，
+  // 正好帮画面连起来。找不到兄弟的才丢掉。
+  const anchor = new Map();
+  for (const x of all) if (x.valence != null && x.series) anchor.set(x.series, x);
+  const placed = all.map(x => {
+    if (x.valence != null && x.intensity != null) return x;
+    const a = x.series && anchor.get(x.series);
+    return a ? { ...x, valence: a.valence, intensity: a.intensity, inherited: true } : null;
+  }).filter(Boolean).sort((a, b) => a.at - b.at);
+
+  // ---- 版面 ----
+  const t0 = placed[0].at, t1 = placed[placed.length - 1].at, span = Math.max(1, t1 - t0);
+  // 纵向留边按【最大的那块】算：块最大能到可用高度的 40%，留 80px 的老值会被切掉半排。
+  const padY = H * SIZE_MAX * 0.42;
+  const usableW = W - PAD_X * 2, usableH = H - padY * 2;
+  // 【同一天挤了十几个梦】实测单日最多 12 个。不摊开就是一根竖条。
+  const dayOf = x => new Date(x.at).toISOString().slice(0, 10);
+  const byDay = new Map();
+  for (const x of placed) { const k = dayOf(x); (byDay.get(k) || byDay.set(k, []).get(k)).push(x); }
+  const rankOf = new Map(placed.map((x, i) => [x.id, i]));
+
+  items = [];
+  for (const [, group] of byDay) {
+    const n = group.length;
+    const spread = Math.min(DAY_SPREAD, 0.012 * n) * usableW;
+    group.forEach((x, i) => {
+      // 线性时间 与 排名 的混合，见 TIME_MIX 那段说明
+      const lin = (x.at - t0) / span, rank = rankOf.get(x.id) / Math.max(1, placed.length - 1);
+      const base = PAD_X + usableW * lerp(lin, rank, TIME_MIX);
+      const off = n === 1 ? 0 : (i / (n - 1) - 0.5) * spread;
+      // valence: +1 在上、-1 在下（压进中间 VSQUEEZE 的范围，别贴边）
+      const t = (1 - x.valence) / 2;
+      const jy = (hash01(x.id) - 0.5) * 2 * JITTER_Y;
+      const y = padY + usableH * (0.5 + (t - 0.5) * VSQUEEZE) + jy;
+      const size = usableH * lerp(SIZE_MIN, SIZE_MAX, Math.max(0, Math.min(1, x.intensity)));
+      items.push({ src: x.img, x: base + off, y, size, at: x.at });
+    });
+  }
+  items.sort((a, b) => a.at - b.at);   // 时间顺序绘制：新的压在旧的上面
+
+  msg.textContent = `载入 ${items.length} 张…`;
+  let loaded = 0;
+  await Promise.all(items.map(it => new Promise(res => {
+    const im = new Image();
+    im.onload = () => { it.im = im; msg.textContent = `载入 ${++loaded}/${items.length}…`; res(); };
+    im.onerror = () => { it.im = null; ++loaded; res(); };   // 单张挂了不拖垮整张画
+    im.src = it.src;
+  })));
+  items = items.filter(it => it.im);
+
+  render(cv, 1);
+  msg.textContent = `${items.length} 个梦`;
+  bPng.disabled = false;
+}
+
+// 羽化用的临时画布复用一个，避免每块都新建（30 块 × 4 倍导出时很明显）
+const tmp = document.createElement('canvas'), tctx = tmp.getContext('2d');
+
+/**
+ * 屏幕和导出【共用这一个函数】—— 所见即所得。
+ * s = 缩放倍数，所有尺寸乘上去，版面比例完全一致。
+ */
+function render(canvas, s){
+  canvas.width = W * s; canvas.height = H * s;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingQuality = 'high';
+
+  for (const it of items) {
+    const size = Math.round(it.size * s);
+    if (size < 2) continue;
+    tmp.width = size; tmp.height = size;
+    tctx.clearRect(0, 0, size, size);
+
+    // 正方形裁切后铺满这一块
+    const im = it.im, m = Math.min(im.width, im.height);
+    tctx.drawImage(im, (im.width - m) / 2, (im.height - m) / 2, m, m, 0, 0, size, size);
+
+    // 【边缘羽化】用 destination-in 把一张径向渐变当作 alpha 蒙版打上去。
+    // 中间完全不透明，越靠边越透明 —— 相邻的块于是自然融进彼此，
+    // 而不是像网格那样一格一格贴着。这是"读成一张画"的关键一步。
+    const r = size / 2;
+    const g = tctx.createRadialGradient(r, r, r * (1 - FEATHER), r, r, r);
+    g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    tctx.globalCompositeOperation = 'destination-in';
+    tctx.fillStyle = g; tctx.fillRect(0, 0, size, size);
+    tctx.globalCompositeOperation = 'source-over';
+
+    ctx.drawImage(tmp, Math.round(it.x * s - size / 2), Math.round(it.y * s - size / 2));
+  }
+}
+
+bPng.onclick = async () => {
+  bPng.disabled = true; const old = msg.textContent; msg.textContent = '正在渲染高清图…';
+  await new Promise(r => setTimeout(r, 30));           // 让这行字先画出来
+  const big = document.createElement('canvas');
+  render(big, EXPORT_SCALE);
+  big.toBlob(b => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = `dreamscope-collage-${big.width}x${big.height}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    msg.textContent = `${old} · 已导出 ${big.width}×${big.height}`;
+    bPng.disabled = false;
+  }, 'image/png');
+};
+
+load().catch(e => { msg.textContent = '出错了：' + e.message; console.error(e); });
+</script>
+</body>
+</html>
