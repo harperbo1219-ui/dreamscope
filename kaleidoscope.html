@@ -154,8 +154,6 @@
   <!-- 【永远只有两格：梦的图 + shader】第三格已删。 -->
  
   <div class="bar">
-    <label class="btn" data-i18n="btnLoad">＋ 载入底图<input type="file" id="file" accept="image/*"></label>
-    <button id="bRand" data-i18n="btnRand">随机测试底图</button>
     <button id="bTTS" title="向导说话的声音（展览时可关）">🔊 语音</button>
     <button id="bReflect" title="回看你记录过的所有梦" data-i18n="btnReflect">🪞 你记录过的梦</button>
     <button id="bSave" data-i18n="btnSave">💾 收藏</button>
@@ -223,8 +221,9 @@ function loadFile(file){
   fr.onload=()=>{ lastBaseImageURL=fr.result; shareImg(fr.result); const img=new Image(); img.onload=()=>setBoth(img); img.src=fr.result; };
   fr.readAsDataURL(file);
 }
-document.getElementById('file').addEventListener('change',e=>{ if(e.target.files[0]) loadFile(e.target.files[0]); });
-document.getElementById('bRand').onclick=()=>setBoth(randomTexture());
+// 「载入底图」「随机测试底图」两个按钮已下架。
+// loadFile() 保留 —— 把图片拖到右边圆盘仍然走它；
+// randomTexture() 保留 —— 页面打开时圆盘里那张就是它。
 
 // ----- 输入梦境 → 调后端生成底图 → 自动喂进万花筒 -----
 const dreamEl=document.getElementById('dream');
