@@ -110,6 +110,10 @@
     <div class="save" id="save"></div>
   </div>
   <div class="empty" id="empty">还没有记录过梦。<a href="/kaleidoscope.html">去说一个</a>。</div>
+  <!-- 【空账号也必须能看到身份面板】否则换到一个新身份之后就永远回不去了：
+       原来 main() 在"没有梦"时直接 return，整个 #body 保持 hidden，
+       连自己这串新 id 和「用它找回」的输入框都看不见。 -->
+  <div class="save" id="saveEmpty" style="display:none"></div>
 </div>
 
 <dialog id="dlg"><div class="dlg" id="dlgBody"></div></dialog>
@@ -156,7 +160,7 @@ let filter = null;                                   // 选中的意象
   try { d = await (await fetch('/reflect')).json(); }
   catch (e) { $('empty').textContent = '读取失败：' + e.message; return; }
   DATA = d;
-  if (!d.dreams || !d.dreams.length) return;
+  if (!d.dreams || !d.dreams.length) { mountIdentity($('saveEmpty'), 0); return; }
   $('empty').style.display = 'none';
   $('body').style.display = '';
 
@@ -177,17 +181,25 @@ let filter = null;                                   // 选中的意象
 
   if (d.reflection) { $('reflectH').style.display = ''; $('reflect').style.display = ''; $('reflect').textContent = d.reflection; }
 
-  // 7 · 注册入口：说实话——他确实积累了东西，也确实会丢。
-  // 账号还没做，所以先把【唯一的钥匙】显示出来。不显示等于没有：
-  // 这些梦全挂在浏览器里一串随机字符上，用户看不见就永远抄不走。
-  $('save').innerHTML = `
-    你已经记录了 ${p.dream_count} 个梦。这些梦存在这台设备上，
-    认领它们的只有下面这一串字。<b>清除浏览器数据、或者换一台设备，没有它就再也找不回来。</b>
+  mountIdentity($('save'), p.dream_count);
+})();
+
+// 7 · 身份面板：说实话——他确实积累了东西，也确实会丢。
+// 账号还没做，所以先把【唯一的钥匙】显示出来。不显示等于没有。
+// 【有梦和没梦都要渲染】没梦时也必须能看到自己这串 id、能换回旧的、能再开一个新的，
+// 否则换到空账号就是一条单行道。
+function mountIdentity(host, count){
+  host.style.display = '';
+  host.innerHTML = `
+    ${count ? `你已经记录了 ${count} 个梦。这些梦存在这台设备上，认领它们的只有下面这一串字。
+               <b>清除浏览器数据、或者换一台设备，没有它就再也找不回来。</b>`
+            : `这台设备当前的身份是下面这串字。它还没有任何梦。<b>换回旧的那串字，之前的梦就都回来了。</b>`}
     <div class="idbox"><code id="gid"></code><button id="bCopy">${T('rCopy')}</button></div>
     <div class="sub">把它抄在安全的地方。账号功能还没做，这串字暂时就是你的账号。</div>
     <div class="restore">
       <input id="rid" placeholder="${T('rRestorePh')}" spellcheck="false">
       <button id="bRestore">${T('rRestore')}</button>
+      <button id="bNew" title="生成一串全新的身份，从零开始记梦。旧的那串字记得先抄走">＋ 换一个新身份</button>
     </div>
     <div class="sub warn" style="margin-top:10px">
       注意：拿到这串字的人就能看到这些梦。它是钥匙，不是用户名。</div>`;
@@ -197,16 +209,33 @@ let filter = null;                                   // 选中的意象
     catch { $('bCopy').textContent = '请手动选中复制'; }
     setTimeout(() => { $('bCopy').textContent = T('rCopy'); }, 2000);
   };
-  $('bRestore').onclick = () => {
-    const v = $('rid').value.trim();
-    if (!/^guest_[A-Za-z0-9_-]{6,64}$/.test(v)) { alert('这串字格式不对。应该是 guest_ 开头的一长串。'); return; }
-    if (v === guestId) { alert('这就是当前设备的身份，不用换。'); return; }
-    if (!confirm('换成这个身份之后，这台设备当前的 ' + p.dream_count + ' 个梦会看不到（它们不会被删除，换回原来那串字就能再看到）。确定吗？')) return;
+  const switchTo = (v) => {
     localStorage.setItem('ds_guest', v);
     document.cookie = 'ds_guest=' + encodeURIComponent(v) + '; path=/; max-age=31536000; SameSite=Lax';
     location.reload();
   };
-})();
+  $('bRestore').onclick = () => {
+    const v = $('rid').value.trim();
+    // 错误提示要说清【为什么】不合格。原来只说"格式不对"，而 guest_test 这种
+    // 一眼看着没问题的写法会被拒（后面不足 6 位），用户只会以为是坏了。
+    if (!/^guest_/.test(v)) { alert('要以 guest_ 开头。'); return; }
+    if (!/^guest_[A-Za-z0-9_-]{6,64}$/.test(v)) {
+      alert('guest_ 后面至少要 6 位，只能用字母、数字、- 和 _。\n你填的是「' + v.slice(6) + '」，' + v.slice(6).length + ' 位。'); return; }
+    if (v === guestId) { alert('这就是当前设备的身份，不用换。'); return; }
+    if (!confirm(`换成这个身份之后，这台设备当前的 ${count} 个梦会看不到（它们不会被删除，换回原来那串字就能再看到）。确定吗？`)) return;
+    switchTo(v);
+  };
+  // 【新建】原来根本没有这个功能，只有"用已有的找回"。想开一条干净的线
+  // （比如拿真梦做测试、不想混进演示数据）就只能自己手编一串，还容易被上面那条
+  // 正则拒掉。这里直接生成一串合法的。
+  $('bNew').onclick = () => {
+    const fresh = 'guest_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+    if (!confirm(`会切换到一个【全新的空身份】：\n${fresh}\n\n` +
+      (count ? `当前这 ${count} 个梦不会被删除，但要看到它们，得先把现在这串字抄走：\n${guestId}\n\n` : '') +
+      `确定吗？`)) return;
+    switchTo(fresh);
+  };
+}
 
 // 1 · 情绪色带
 function drawBand(){
