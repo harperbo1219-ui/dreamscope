@@ -53,10 +53,15 @@
 // ============================================================
 
 // ---- 可调的几个数 ----
+// 【上一版乱在哪】我为了"打散网格感"加了大幅度的旋转 + 大小浮动 + 位置抖动，
+// 三样叠一起就是乱。而且相邻两张的配色毫无关系，羽化再好也融不到一起。
+// 拼贴好看靠的不是随机，是【按颜色排】—— 见 layout() 里的排序。
+// 随机量收回到很小，只用来消掉整齐的直线感。
 const W = 1700, H = 1020;
-const OVERSCAN = 1.52;      // 块边长 / 格子边长。>1 才会重叠；这个值保证铺满不漏底
-const JITTER = 0.16;        // 位置抖动，占格子边长的比例（太大会露出背景）
-const SIZE_VAR = 0.16;      // 块大小的随机浮动，纯为了不像网格
+const OVERSCAN = 1.42;      // 块边长 / 格子边长。>1 才会重叠；这个值保证铺满不漏底
+const JITTER = 0.05;        // 位置抖动，占格子边长的比例
+const SIZE_VAR = 0.05;      // 块大小的浮动
+const ROT = 0.03;           // 每块转一点点（弧度），~1.7°
 const EDGE = 0.085;         // 边缘软化带宽度，占块边长
 const CORNER = 0.30;        // 圆角半径占块边长 —— 这个数越大，角化得越开
 const EXPORT_SCALE = 4;     // 6800×4080
@@ -91,11 +96,22 @@ async function load(){
   });
   if (!keep.length) { msg.textContent = '没有可用的图（好梦和解法图都为空）。'; return; }
 
-  msg.textContent = `载入 ${keep.length} 张…`;
+  // 【同一个系列只留最后一张】一个梦改了三次 = 三张几乎一样的图。
+  // 按颜色排序之后它们必然挨在一起，画面上就是三个重复的门 —— 一眼看出是凑数的。
+  // 留最后一张（改到最后那版）。
+  const bySeries = new Map(), solo = [];
+  for (const x of keep) {
+    if (!x.series) { solo.push(x); continue; }
+    const prev = bySeries.get(x.series);
+    if (!prev || x.at > prev.at) bySeries.set(x.series, x);
+  }
+  const uniq = [...solo, ...bySeries.values()];
+
+  msg.textContent = `载入 ${uniq.length} 张…`;
   let loaded = 0;
-  const imgs = await Promise.all(keep.map(x => new Promise(res => {
+  const imgs = await Promise.all(uniq.map(x => new Promise(res => {
     const im = new Image();
-    im.onload = () => { msg.textContent = `载入 ${++loaded}/${keep.length}…`; res({ im, id: x.id }); };
+    im.onload = () => { msg.textContent = `载入 ${++loaded}/${uniq.length}…`; res({ im, id: x.id }); };
     im.onerror = () => { ++loaded; res(null); };
     im.src = x.img;
   })));
@@ -108,12 +124,28 @@ async function load(){
   bPng.disabled = false;
 }
 
+// 一张图的平均冷暖 = 平均R - 平均B。
+// 【为什么用冷暖不用明暗】实测这批图亮度全挤在 163–246（都是高调的淡彩），
+// 按明暗排根本分不开；冷暖跨度有 143，够拉出一条渐变。
+function warmthOf(im){
+  const c = warmthOf._c || (warmthOf._c = document.createElement('canvas'));
+  c.width = c.height = 12;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 12, 12); g.drawImage(im, 0, 0, 12, 12);
+  const d = g.getImageData(0, 0, 12, 12).data;
+  let r = 0, b = 0, n = 0;
+  for (let i = 0; i < d.length; i += 4) { r += d[i]; b += d[i + 2]; n++; }
+  return r / n - b / n;
+}
+
 /**
  * 铺满整块画布。
- * 用网格保证【不漏底】，再靠 OVERSCAN 的重叠 + 抖动 + 大小浮动把网格感打散。
- * 图不够铺满时循环取用 —— 拼贴本来就允许同一张出现两次。
+ * 用网格保证【不漏底】，靠很小的抖动/浮动/旋转消掉直线感 —— 不靠随机制造"自然"。
+ * 秩序来自【按冷暖排序 + 蛇形填格】：相邻的块色调相近，羽化才真的融得起来，
+ * 整幅从冷到暖走出一条渐变。图不够铺满时循环取用。
  */
 function layout(pool){
+  pool = pool.slice().sort((a, b) => warmthOf(a.im) - warmthOf(b.im));
   // 让格子尽量接近正方形：cols ≈ √(N · 宽高比)
   const n = pool.length;
   let cols = Math.max(1, Math.round(Math.sqrt(n * (W / H))));
@@ -125,22 +157,21 @@ function layout(pool){
   items = [];
   let k = 0;
   for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++, k++) {
+    for (let ci = 0; ci < cols; ci++, k++) {
+      // 蛇形：奇数行反着放。否则一行走到最暖、下一行又从最冷开始，行末会断一刀。
+      const c = (r % 2) ? cols - 1 - ci : ci;
       const p = pool[k % pool.length];
-      const seed = p.id + ':' + r + ':' + c;
+      const seed = r + ':' + ci;
       const size = Math.max(cw, ch) * OVERSCAN * (1 + (hash01(seed, 1) - 0.5) * 2 * SIZE_VAR);
       items.push({
         im: p.im,
         x: cw * (c + 0.5) + (hash01(seed, 2) - 0.5) * 2 * JITTER * cw,
         y: ch * (r + 0.5) + (hash01(seed, 3) - 0.5) * 2 * JITTER * ch,
         size,
-        // 每块转一点点：直边不再互相平行，网格感基本消失
-        rot: (hash01(seed, 4) - 0.5) * 0.14,
+        rot: (hash01(seed, 4) - 0.5) * 2 * ROT,
       });
     }
   }
-  // 打乱绘制顺序，免得后画的总压着右下角，看起来像有方向
-  items.sort((a, b) => hash01(String(a.size), 5) - hash01(String(b.size), 5));
 }
 
 const tmp = document.createElement('canvas'), tctx = tmp.getContext('2d');
