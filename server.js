@@ -540,6 +540,16 @@ export function cleanMotifs(raw, form) {
   return out;
 }
 
+// 【口述的梦有一千字，这里原来只喂前 200 个】
+// 实测就是这一刀造成了两个毛病，而且是同一个原因：
+//   一个 1009 字的森林梦，切到 200 字之后模型只看到"很美的森林，我感觉很好"，
+//   后面 809 字（看不清的那个点、焦虑、跃出森林）它一个字没见过。
+//   于是 —— 5/5 次凭空多出一条狗和一个朋友，0/5 次画到梦真正讲的事。
+//   放到 1200 字之后：0/5 凭空添人添狗，3/5 抓到核心。
+// 200 这个数大概是当年按"一句话的梦"定的；语音输入进来之后就不成立了。
+// 上限仍然要有（防超长输入把 prompt 撑爆），但要够装下一个正常口述的梦。
+const DREAM_FOR_SCENE = 1200;
+
 // ---------- 合并版：吃 DreamForm，一次调用产出场景+标签+开场白 ----------
 // 取代 interpretDream / interpretNightmare 两个"各读一遍原文"的函数：这里不再重新判断梦，
 // 直接用已提取的 setting/entities/mood，并用 darkness(0..1) 这个连续 dial 决定"多暗"——
@@ -565,7 +575,7 @@ Reading:
 - setting: ${form.setting}
 - entities: ${entityList}
 - mood: ${form.mood}; emotional darkness: ${darkness.toFixed(2)} on 0 (warm) … 1 (terrifying)
-- original words (for nuance only, do not re-judge): ${String(dreamText || "").slice(0, 200)}
+- original words (for nuance only, do not re-judge): ${String(dreamText || "").slice(0, DREAM_FOR_SCENE)}
 
 Rules:
 1. Build the scene around the given setting and entities — use them; do not invent major new objects or drop the named ones.
