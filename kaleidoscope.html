@@ -58,8 +58,8 @@
   .gallery{width:min(92vw,720px);display:flex;flex-direction:column;gap:14px}
   .gal-cluster-head{font-size:11px;color:var(--accent);letter-spacing:.08em;margin:0 0 6px;opacity:.92}
   .gal-cluster-items{display:flex;flex-wrap:wrap;gap:12px}
-  .gal-tags{margin-top:5px;display:flex;flex-wrap:wrap;gap:4px}
-  .gal-tag{font-size:10px;color:var(--mut);background:#1e2440;border-radius:6px;padding:1px 6px}
+  .gal-style{margin:0 0 10px}
+  .gal-style-head{font-size:10px;color:var(--mut);letter-spacing:.06em;margin:0 0 4px;padding-left:2px}
   .gal-date{margin-top:5px;font-size:10px;color:var(--mut);opacity:.7;letter-spacing:.03em}
   .gal-series{position:absolute;left:5px;top:5px;font-size:9px;color:#15131f;background:var(--accent);border-radius:6px;padding:1px 6px;font-weight:700}
   .gal-card{position:relative;width:150px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px}
@@ -148,24 +148,14 @@
     </div>
     <div class="panel"><canvas id="gl"></canvas><div class="cap" data-i18n="capKaleido">万花筒效果</div></div>
   </div>
-  <!-- 【永远只有两格：梦的图 + shader】第三格已删。
-       但 <video> 必须留在 DOM 里：万花筒是靠它逐帧解码取纹理的（stageK.setVideo），
-       元素一旦移除，「让梦动起来」的动画就没有源了。所以只是藏起来，不是删。
-       不用原生 loop：ended 事件要留给交叉淡化来接管循环。 -->
-  <!-- 【别挪到视口外】浏览器会节流甚至暂停看不见的纯视频（无音轨）媒体，
-       一旦被暂停，万花筒就取不到帧、画面直接静止。所以留在视口里、留一点不为零的
-       不透明度，只是小到看不见 —— 而不是 left:-9999px 或 opacity:0。 -->
-  <video id="dreamVideo" muted playsinline
-         style="position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1"></video>
+  <!-- 【永远只有两格：梦的图 + shader】第三格已删。 -->
  
   <div class="bar">
     <label class="btn" data-i18n="btnLoad">＋ 载入底图<input type="file" id="file" accept="image/*"></label>
     <button id="bRand" data-i18n="btnRand">随机测试底图</button>
-    <button id="bPause" data-i18n="btnPause">⏸ 暂停动画</button>
     <button id="bTTS" title="向导说话的声音（展览时可关）">🔊 语音</button>
     <button id="bReflect" title="回看你记录过的所有梦" data-i18n="btnReflect">🪞 你记录过的梦</button>
     <button id="bSave" data-i18n="btnSave">💾 收藏</button>
-    <button id="bAnim" title="用这张图当首帧和尾帧，生成5秒可循环的轻柔动画" data-i18n="btnAnim">🎬 让梦动起来</button>
     <button id="bContinue" style="display:none" data-i18n="btnContinue">🧵 继续这个梦</button>
   </div>
   <!-- 没硬件时用这三个键代替摇一摇：走的是和 ESP 完全相同的那条路（同一个 shakeKickFromMsg） -->
@@ -177,7 +167,7 @@
   </div>
   <div class="hint">也可以把图片<b>拖到右边圆盘</b>里，或点「载入底图」手动换图 · 在圆盘上<b>左右拖动 = 旋转万花筒</b></div>
 
-  <div class="gallery-head" id="galHead" style="display:none" data-i18n="galTitle">我的收藏</span> <button id="bRelabel" title="用统一词表给全部收藏重新打标签并聚类" data-i18n="galRelabel">重新打标签</button> <button id="bClearGal" title="清空全部收藏" data-i18n="galClear">清空</button></div>
+  <div class="gallery-head" id="galHead" style="display:none" data-i18n="galTitle">我的收藏</span> <button id="bClearGal" title="清空全部收藏" data-i18n="galClear">清空</button></div>
   <div class="gallery" id="gallery"></div>
  
 <script src="i18n.js"></script>
@@ -233,7 +223,7 @@ const dreamEl=document.getElementById('dream');
 const bGen=document.getElementById('bGen');
 const genStatus=document.getElementById('genStatus');
 const styleNames={geometric:'几何海报',doodle:'手绘线描',softfocus:'柔焦渐变'};
-let currentStyle=null, currentScene='', currentTags=[], reviseCount=0;   // 修订上下文 + 当前标签
+let currentStyle=null, currentScene='', reviseCount=0;   // 修订上下文（标签已不再使用）
 let currentSeries=null, continuing=false;   // 当前梦的系列id + 是否处于「延续」状态
 // 生成那一刻的快照。语音是覆盖式输入，收藏时输入框里可能已是修订意见——不快照，原梦就丢了
 let originalDream='', reviseHistory=[], currentLayout='', sketchSnap='';
@@ -250,9 +240,6 @@ let nmDreamId=null;                     // 噩梦原图在服务端的行 id —
 function memoryDigest(){ try{ return gallery.slice(0,40).map(g=>({dream:(g.dream||'').slice(0,60), tags:(g.tags||[]).slice(), date:fmtDate(g.t), setting:g.setting||'', entities:(g.entities||[])})); }catch(_){ return []; } }
 const newSeriesId=()=> 's'+Date.now()+Math.floor(Math.random()*1000);
 // ----- 梦境动画：同一张图当首帧+尾帧 -> 走一圈回到原点，天然无缝循环 -----
-const bAnim=document.getElementById('bAnim');
-const dreamVideo=document.getElementById('dreamVideo');   // 藏在页面外，只当万花筒的纹理源
-let animTimer=null;
 // 蜕变【只在左格】播。原来第三格还有一份 showMorph()/morphBox 的重复实现，
 // 主流程早就不走它了，只剩画廊重放还在调——现在画廊也改走左格，那一份已整块删除。
 let nmFullImg=null;
@@ -284,49 +271,9 @@ function hideMorphInPlace(){
 }
 mpWrap.addEventListener('click',()=>{ clearInterval(mpTimer); mpCycle(); mpTimer=setInterval(mpCycle,7000); });
 
-// 循环接缝的交叉淡化：免费的智谱只支持首帧，尾帧回不到起点；临近结尾淡出、回零后淡入，把跳变藏进一次呼吸里
-dreamVideo.style.transition='opacity .45s';
-dreamVideo.addEventListener('timeupdate',()=>{ if(dreamVideo.duration && dreamVideo.duration-dreamVideo.currentTime<0.5) dreamVideo.style.opacity='0.12'; });
-dreamVideo.addEventListener('ended',()=>{ dreamVideo.currentTime=0.02; dreamVideo.play().catch(()=>{}); });
-dreamVideo.addEventListener('playing',()=>{ dreamVideo.style.opacity='1'; });
 
-bAnim.addEventListener('click', async()=>{
-  if(!lastBaseImageURL){ genStatus.textContent='先生成一张底图，再让它动起来'; return; }
-  if(journey) journey.anim=true;
-  bAnim.disabled=true;
-  const tAnim=performance.now(); const animSid=latStart('animate');   // 分钟级，单独一路
-  genStatus.textContent='动画生成中…（约 1-3 分钟，好了会自动循环播放）';
-  try{
-    const vimg=await downscale(lastBaseImageURL,1024);   // 视频参考图缩到1024：上传快，也避开体积上限
-    latSet('b_video_upload', Math.round(vimg.length*0.75)); latMark('t_downscale');
-    const r=await fetch('/animate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image:vimg, entities:currentEntities})});
-    const d=await r.json(); if(!r.ok) throw new Error(d.error||'提交失败');
-    const elems = (d.elements&&d.elements.length) ? '将让这些动起来：'+d.elements.join('；')+' · ' : '';
-    const MAX_WAIT=360;   // 免费版偶尔很慢，6分钟兜底：仍未好就停轮询，但任务可能仍在跑
-    const t0=Date.now();
-    clearInterval(animTimer);
-    const tick=()=>{ const s=Math.round((Date.now()-t0)/1000); genStatus.textContent=elems+'生成中… 已等 '+s+' 秒（免费版有时较慢，最多等 6 分钟）'; };
-    tick();
-    animTimer=setInterval(async()=>{
-      const waited=Math.round((Date.now()-t0)/1000);
-      if(waited>=MAX_WAIT){ clearInterval(animTimer); genStatus.textContent='等太久了（超过6分钟）——免费视频服务这次可能在排队。可稍后重试，或换用 Seedance（config.env）'; bAnim.disabled=false; return; }
-      try{
-        const q=await fetch('/animate/'+encodeURIComponent(d.taskId)); const s=await q.json();
-        if(!q.ok) throw new Error(s.error||'查询失败');
-        if(s.status==='succeeded'&&s.video){ clearInterval(animTimer);
-          // 经我们的代理取视频 → 同源 → 可喂给 WebGL 当纹理（否则跨域污染）
-          const proxied='/video-proxy?url='+encodeURIComponent(s.video);
-          dreamVideo.src=proxied; dreamVideo.play().catch(()=>{});
-          // 视频一开始播就喂进万花筒（stageK）——frame() 每帧自动重传当前帧，万花筒随之流动
-          dreamVideo.addEventListener('playing',()=>stageK.setVideo(dreamVideo), {once:true});
-          lat={sid:animSid,kind:'animate',t0:tAnim,seg:{}}; latMark('t_animate_total'); latEnd({ ok:true });
-          genStatus.textContent='梦境动画 · 万花筒里已在流动（右侧圆盘可转）'; bAnim.disabled=false; }
-        else if(s.status==='failed'){ throw new Error(s.error||'生成失败'); }
-        else tick();   // 仍在生成：刷新已等时长，让它看起来是活的
-      }catch(e){ clearInterval(animTimer); genStatus.textContent='动画失败：'+e.message+'（可重试）'; bAnim.disabled=false; }
-    },5000);
-  }catch(e){ genStatus.textContent='动画失败：'+e.message; bAnim.disabled=false; }
-});
+// 「让梦动起来」已下架：视频那条链路（/animate 轮询、video-proxy、喂 shader 的 <video>）
+// 全部随之移除。服务端路由留着没删，只是前端不再有入口。
 
 // ----- 画风：选一次就一直用（存本地，刷新不丢）。空字符串 = 随机，保留意外 -----
 const STYLE_LS='ds_style';
@@ -700,7 +647,7 @@ async function generateDream(){
       valence:(data.valence??null), intensity:(data.intensity??null),
       darkness:(data.darkness??null), useNightmareStyle:(data.useNightmareStyle??null),
       reflect: data.reflection ? (data.reflection.redone?'redo':(data.reflection.pass?'pass':'kept')) : null };
-    currentStyle=data.style; currentScene=data.scene||''; currentTags=data.tags||[]; reviseCount=0;
+    currentStyle=data.style; currentScene=data.scene||''; reviseCount=0;
     currentSeries=newSeriesId(); continuing=false;   // 全新生成 = 开一个新系列
     latSet('b_img_download', Math.round((data.image||'').length*0.75));
     const tDec=performance.now();
@@ -806,7 +753,7 @@ async function reviseImage(advice, mode){
       shakeRelease();   // 新图到了，摇动的余波收回
       latMark('t_visitor');   // ← 点击 → 新图上墙
       latEnd({ mode:mode||'revise', t_server_total:data.seg?.t_server_total ?? null });
-      currentScene=data.scene||currentScene; currentTags=data.tags||currentTags;
+      currentScene=data.scene||currentScene;
       if(mode==='continue'){ continuing=false; genStatus.textContent='✦ 梦的延续已生成 — 满意点「💾 收藏」存为同系列，或再说改进';
         journey={ t0:Date.now(), style:currentStyle, nightmare:false, sketch:false, rounds:0, revises:0, via:null, anim:false, morph:false, reflect:null, continued:true }; }
       else if(mode==='resolve'){
@@ -947,7 +894,7 @@ connectSensors();
 
 // ----- 渲染循环 -----
 let playing=true, auto=0, last=performance.now();
-document.getElementById('bPause').onclick=function(){ playing=!playing; this.textContent=playing?T('btnPause'):T('btnPlay'); };
+// 「暂停动画」按钮已下架；万花筒一直转（playing 恒为 true）。
 function frame(now){
   const dt=(now-last)/1000; last=now;
   if(playing) auto += dt*filterSpeeds[filterMode];
@@ -964,11 +911,7 @@ const GAL_KEY='dreamGallery_v2';
 let gallery=[];
 try{ gallery=JSON.parse(localStorage.getItem(GAL_KEY)||'[]'); }catch(_){ gallery=[]; }
 // 标签清洗：去复数尾s + 去通用噪声词（dream等），让聚类只用有区分度的词
-const TAG_STOP=new Set(['dream','dreamy','dreamlike','surreal']);
-function stemTag(s){ s=String(s).toLowerCase().trim(); if(s.length>3&&s.endsWith('s')&&!s.endsWith('ss')) s=s.slice(0,-1); return s; }
-function cleanTags(tags){ return [...new Set((tags||[]).map(stemTag).filter(t=>t&&!TAG_STOP.has(t)))]; }
 // 一次性迁移：清洗已存旧标签
-(function(){ let dirty=false; gallery.forEach(g=>{ if(g.tags){ const c=cleanTags(g.tags); if(c.join('|')!==g.tags.join('|')){ g.tags=c; dirty=true; } } }); if(dirty){ try{ localStorage.setItem(GAL_KEY, JSON.stringify(gallery)); }catch(_){} } })();
 
 // ---------- data URL 的 MIME 按【实际字节】纠正，不信我们自己贴的标签 ----------
 // 供应商返回的一直是 JPEG，而旧代码一律贴 data:image/png。浏览器会自己嗅探所以显示一直正常，
@@ -1100,68 +1043,81 @@ function downscale(dataURL, size){
   });
 }
 // 标签重叠数
-function tagOverlap(a,b){ const s=new Set(a||[]); return (b||[]).filter(x=>s.has(x)).length; }
-// 按「共享≥2个标签」做并查集聚类，返回若干「原始下标数组」
-function clusterGallery(){
-  const n=gallery.length, parent=Array.from({length:n},(_,i)=>i);
-  const find=a=>{ while(parent[a]!==a){ parent[a]=parent[parent[a]]; a=parent[a]; } return a; };
-  for(let i=0;i<n;i++) for(let j=i+1;j<n;j++){
-    if(tagOverlap(gallery[i].tags, gallery[j].tags)>=1) parent[find(i)]=find(j);
-  }
-  const m=new Map();
-  for(let i=0;i<n;i++){ const k=find(i); if(!m.has(k)) m.set(k,[]); m.get(k).push(i); }
-  return [...m.values()];
+// ---------- 时间分档：画廊的第一层分组 ----------
+// 从「按标签聚类」换过来的原因（拿真实数据量过）：32 张梦只产出 25 个簇，
+// 24 个是光杆——标签太稀疏（最常见的 light 也只占 16%），聚类等于没做；
+// 而且旧排序是「先比簇大小」，一个老的大簇会永远钉在最前面，把新梦压在下面。
+// 时间和画风这两个维度永远有信号，也永远解释得通。
+const TIME_BUCKETS = ['今天','昨天','本周','本月','更早'];
+function timeBucket(t){
+  if(!t) return '更早';
+  const day = x => { const d=new Date(x); return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime(); };
+  const diff = Math.round((day(Date.now()) - day(t)) / 86400000);
+  if(diff <= 0) return '今天';
+  if(diff === 1) return '昨天';
+  if(diff < 7)  return '本周';
+  if(diff < 30) return '本月';
+  return '更早';
 }
-// 一个簇里最常见的几个标签作为主题
-function topTags(idxs){
-  const c={}; idxs.forEach(i=>(gallery[i].tags||[]).forEach(t=>c[t]=(c[t]||0)+1));
-  return Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,3).map(e=>e[0]).join(' · ');
-}
+const STYLE_ORDER = ['geometric','doodle','softfocus'];
+const STYLE_NAME = { geometric:'styleGeo', doodle:'styleDoodle', softfocus:'styleSoft' };
 function fmtDate(t){ if(!t) return ''; const d=new Date(t), p=n=>String(n).padStart(2,'0');
   return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`; }
 let seriesInfo={};   // i -> {pos,size}：同系列里第几张/共几张
 function cardHTML(i){
   const g=gallery[i];
-  const tags=(g.tags||[]).slice(0,4).map(t=>`<span class="gal-tag">${esc(t)}</span>`).join('');
   const si=seriesInfo[i];
   const badge=(si&&si.size>1)?`<span class="gal-series">🧵 续${si.pos}/${si.size}</span>`:'';
   const morphBadge = g.morphFrom ? `<span class="gal-morph">🎞 蜕变</span>` : '';
-  return `<div class="gal-card" data-i="${i}" title="${g.morphFrom?'点击重放「噩梦→解法」蜕变':'点击重新展开成万花筒'}">
+  // 卡片上留下的唯一文字就是【你当初说的那个梦】——标签已经不存也不显示了。
+  // 全文进 title，鼠标停住能看完；卡面截断只是为了排版。
+  const full=String(g.dream||'').trim();
+  return `<div class="gal-card" data-i="${i}" title="${esc(full)||'（没有留下原文）'}">
       <button class="gal-del" data-del="${i}" title="删除这条">×</button>
       <div class="gal-imgs"><img src="${g.img}" alt="收藏的底图">${badge}${morphBadge}</div>
-      <div class="gal-dream">${esc(g.dream)||'—'}</div>
-      <div class="gal-tags">${tags}</div>
+      <div class="gal-dream">${esc(full)||'—'}</div>
       <div class="gal-date">${fmtDate(g.t)}</div>
     </div>`;
 }
+// 分组：外层【时间】，内层【画风】，系列仍是永不拆开的最小单位。
+// 排序全部按时间倒序，不再按「簇大小」—— 最新的梦一定在最上面。
 function renderGallery(){
   galHead.style.display = gallery.length ? '' : 'none';
-  // 1) 先按系列分组（同系列按时间 旧→新），系列是最小单位、永不拆开
+  // 1) 系列：同一个梦的底图+修订+解法，按时间正序（读得出演变）
   const sm={}; gallery.forEach((g,i)=>{ const s=g.series||('_solo_'+i); (sm[s]=sm[s]||[]).push(i); });
   const seriesList = Object.values(sm).map(arr=>arr.sort((a,b)=>(gallery[a].t||0)-(gallery[b].t||0)));
   seriesInfo={}; seriesList.forEach(serie=>serie.forEach((idx,k)=>seriesInfo[idx]={pos:k+1,size:serie.length}));
-  const seriesMaxT = seriesList.map(serie=>gallery[serie[serie.length-1]].t||0);
-  const seriesTags = serie=>{ const s=new Set(); serie.forEach(i=>(gallery[i].tags||[]).forEach(t=>s.add(t))); return [...s]; };
-  // 2) 以「系列」为单位按标签聚类（同系列整体进同一簇）
-  const n=seriesList.length, parent=Array.from({length:n},(_,i)=>i);
-  const find=a=>{ while(parent[a]!==a){ parent[a]=parent[parent[a]]; a=parent[a]; } return a; };
-  const stags=seriesList.map(seriesTags);
-  for(let i=0;i<n;i++) for(let j=i+1;j<n;j++){ if(tagOverlap(stags[i],stags[j])>=1) parent[find(i)]=find(j); }
-  const cm=new Map(); for(let i=0;i<n;i++){ const k=find(i); if(!cm.has(k)) cm.set(k,[]); cm.get(k).push(i); }
-  const clusters=[...cm.values()];
-  const clusterSize=c=>c.reduce((s,si)=>s+seriesList[si].length,0);
-  const clusterMaxT=c=>Math.max(...c.map(si=>seriesMaxT[si]));
-  clusters.sort((a,b)=> clusterSize(b)-clusterSize(a) || clusterMaxT(b)-clusterMaxT(a));
-  // 3) 渲染：每个系列 = 一摞堆叠（>1张）或单卡
-  galEl.innerHTML = clusters.map(sidxs=>{
-    const sortedSeries=sidxs.slice().sort((a,b)=>seriesMaxT[b]-seriesMaxT[a]);
-    const itemsHTML = sortedSeries.map(si=>{ const serie=seriesList[si];
-      return serie.length>1
-        ? `<div class="gal-stack" title="同一个梦的 ${serie.length} 张（悬停展开）">${serie.map(cardHTML).join('')}</div>`
-        : cardHTML(serie[0]); }).join('');
-    const allIdx=sidxs.flatMap(si=>seriesList[si]);
-    const head = allIdx.length>1 ? `<div class="gal-cluster-head">🏷 ${esc(topTags(allIdx))} · ${allIdx.length} 张</div>` : '';
-    return `<div class="gal-cluster">${head}<div class="gal-cluster-items">${itemsHTML}</div></div>`;
+  // 系列的时间取【最新那张】：改过的梦应该跟着最后一次改动排，而不是沉回它出生的那天
+  const seriesT = seriesList.map(serie=>Math.max(...serie.map(i=>gallery[i].t||0)));
+  const seriesStyle = seriesList.map(serie=>gallery[serie[serie.length-1]].style||'');
+  // 2) 时间档 → 画风，两层桶
+  const buckets=new Map();   // '今天' -> Map(style -> [seriesIdx])
+  seriesList.forEach((_,si)=>{
+    const b=timeBucket(seriesT[si]);
+    if(!buckets.has(b)) buckets.set(b,new Map());
+    const byStyle=buckets.get(b), st=seriesStyle[si]||'other';
+    if(!byStyle.has(st)) byStyle.set(st,[]);
+    byStyle.get(st).push(si);
+  });
+  // 3) 渲染
+  galEl.innerHTML = TIME_BUCKETS.filter(b=>buckets.has(b)).map(b=>{
+    const byStyle=buckets.get(b);
+    const styles=[...byStyle.keys()].sort((a,b2)=>{
+      const ia=STYLE_ORDER.indexOf(a), ib=STYLE_ORDER.indexOf(b2);
+      return (ia<0?99:ia)-(ib<0?99:ib);
+    });
+    const total=[...byStyle.values()].reduce((n,arr)=>n+arr.reduce((m,si)=>m+seriesList[si].length,0),0);
+    const groups=styles.map(st=>{
+      const sidxs=byStyle.get(st).slice().sort((x,y)=>seriesT[y]-seriesT[x]);   // 新的在前
+      const items=sidxs.map(si=>{ const serie=seriesList[si];
+        return serie.length>1
+          ? `<div class="gal-stack" title="同一个梦的 ${serie.length} 张（悬停展开）">${serie.map(cardHTML).join('')}</div>`
+          : cardHTML(serie[0]); }).join('');
+      const label = STYLE_NAME[st] ? T(STYLE_NAME[st]) : '其它';
+      return `<div class="gal-style"><div class="gal-style-head">${esc(label)}</div>
+                <div class="gal-cluster-items">${items}</div></div>`;
+    }).join('');
+    return `<div class="gal-cluster"><div class="gal-cluster-head">🕘 ${esc(b)} · ${total} 张</div>${groups}</div>`;
   }).join('');
 }
 // 画廊已经在服务端，本地不再存任何图片。
@@ -1181,7 +1137,7 @@ async function saveCurrent(){
     // 噩梦系列：解法图指向噩梦首帧，画廊里点开可重放蜕变（关系存 id，不再存第二份图）
     const r=await fetch('/gallery/'+currentDreamId+'/save',{method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({ tags:(currentTags||[]), scene:currentScene||'' })});
+      body:JSON.stringify({ scene:currentScene||'' })});   // 标签不再保存：画廊按时间+画风分组，卡片上留的是梦的原文
     const d=await r.json();
     if(!r.ok) throw new Error(d.error||'收藏失败');
     await loadGallery();
@@ -1201,19 +1157,24 @@ galEl.addEventListener('click', e=>{
     } return; }
   const card=e.target.closest('.gal-card'); if(!card) return;
   const g=gallery[+card.dataset.i]; if(!g) return;
+  // 【不依赖图片的部分先做完】原来整个处理都塞在 img.onload 里，图一旦读不出来
+  // （文件丢了、身份对不上、网络抖一下），点下去【什么都不会发生，也没有任何提示】。
+  // 梦的原文、风格、系列这些本来就不需要等图片。
+  currentStyle=g.style||currentStyle; currentScene=g.scene||g.dream||'';
+  currentSeries=g.series||g.t; reviseCount=0; continuing=false;
+  if(g.dream) dreamEl.value=g.dream;
+  bContinue.style.display='';   // 显示「继续这个梦」
+  lastBaseImageURL=g.img; pendingApproveImg=null;
   const img=new Image();
   img.onload=()=>{
-    setBoth(img); lastBaseImageURL=g.img; shareImg(g.img); pendingApproveImg=null;
-    // 设为「可继续」的上下文：沿用这条梦的风格/场景/标签/系列
-    currentStyle=g.style||currentStyle; currentScene=g.scene||g.dream||''; currentTags=g.tags||[];
-    currentSeries=g.series||g.t; reviseCount=0; continuing=false;
-    if(g.dream) dreamEl.value=g.dream;
-    bContinue.style.display='';   // 显示「继续这个梦」
+    setBoth(img); shareImg(g.img);
     // 画廊重放也走左格。setBoth 已经把 g.img（解法图）放进了万花筒，
     // 所以左边循环播蜕变的同时，右边【恒定】是解法图，不跟着闪。
     if(g.morphFrom){ nmFullImg=g.morphFrom; showMorphInPlace(g.morphFrom, g.img); genStatus.textContent='✦ 已展开这个梦 · 左边重放「噩梦→解法」蜕变'; }
     else genStatus.textContent='✦ 已展开这个梦 — 想接着做梦？点「继续这个梦」再说新发展';
   };
+  // 绝不静默失败：说清楚图没读出来，并说明梦的原文已经填回去了
+  img.onerror=()=>{ genStatus.textContent='这张图读不出来（文件可能已丢失，或当前身份和这条梦对不上）——梦的原文已经填回输入框，可以直接重新生成'; };
   img.src=g.img;
 });
 document.getElementById('bSave').addEventListener('click', saveCurrent);
@@ -1233,22 +1194,7 @@ document.getElementById('bClearGal').addEventListener('click', ()=>{
 });
 
 // 用统一词表给全部收藏重新打标签（旧图也统一），完成后按相似度聚类
-async function relabelGallery(){
-  if(!gallery.length){ genStatus.textContent='画廊是空的'; return; }
-  if(!confirm('用统一词表重新给全部 '+gallery.length+' 张收藏打标签并聚类？')) return;
-  let done=0;
-  for(let i=0;i<gallery.length;i++){
-    const g=gallery[i];
-    try{
-      const r=await fetch('/tag',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dream:g.dream, image:g.img})});
-      const data=await r.json();
-      if(r.ok && Array.isArray(data.tags)) gallery[i].tags=data.tags;
-    }catch(_){}
-    done++; persistGallery(); renderGallery();
-    genStatus.textContent='重新打标签 '+done+'/'+gallery.length+'…';
-  }
-  genStatus.textContent='✓ 全部重新打标签完成，已按相似度聚类';
-}
+// 「重新打标签」已随标签一起下架（画廊改按时间+画风分组）。
 // 语音开关：展览现场要能一键静音；状态存本地，刷新不丢
 document.getElementById('bReflect').addEventListener('click',()=>{ location.href='/reflect.html'; });
 // 有收藏之后提醒一次：这些梦挂在一串浏览器里的字上，去反思页把它抄走。
@@ -1265,7 +1211,6 @@ applyI18n();
 document.addEventListener('langchange',()=>{
   renderTTS();
   if(typeof renderGallery==='function') renderGallery();
-  document.getElementById('bPause').textContent = playing?T('btnPause'):T('btnPlay');
   bGen.textContent = nmMode ? T('btnReply') : T('btnGen');
   nmRetry.textContent = T('nmRetry');
 });
@@ -1278,7 +1223,6 @@ bTTS.addEventListener('click',()=>{
 });
 renderTTS();
 
-document.getElementById('bRelabel').addEventListener('click', relabelGallery);
 // 启动顺序：先把旧的 localStorage 画廊迁上去（迁不干净就保留本地并报错），再从服务端拉列表
 (async()=>{ await migrateLegacyGallery(); await loadGallery(); })();
 </script>

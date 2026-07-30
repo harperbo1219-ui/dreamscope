@@ -40,13 +40,10 @@ const DICT = {
   capVideo:     ["梦境动画", "Dream animation"],
   btnLoad:      ["＋ 载入底图", "＋ Load image"],
   btnRand:      ["随机测试底图", "Random test image"],
-  btnPause:     ["⏸ 暂停动画", "⏸ Pause"],
-  btnPlay:      ["▶ 继续动画", "▶ Play"],
   btnTTS:       ["🔊 语音", "🔊 Voice"],
   btnMute:      ["🔇 静音", "🔇 Muted"],
   btnReflect:   ["🪞 你记录过的梦", "🪞 Dreams you've kept"],
   btnSave:      ["💾 收藏", "💾 Keep"],
-  btnAnim:      ["🎬 让梦动起来", "🎬 Animate"],
   btnContinue:  ["🧵 继续这个梦", "🧵 Continue this dream"],
   shakeLabel:   ["摇一摇（无硬件时）", "Shake (no hardware needed)"],
   shakeLight:   ["〰️ 轻晃", "〰️ Light"],
@@ -55,7 +52,6 @@ const DICT = {
   hintDrag:     ["也可以把图片<b>拖到右边圆盘</b>里，或点「载入底图」手动换图 · 在圆盘上<b>左右拖动 = 旋转万花筒</b>",
                  "You can also <b>drag an image onto the disc</b>, or use Load image · <b>drag left/right on the disc to rotate</b>"],
   galTitle:     ["我的收藏", "Kept dreams"],
-  galRelabel:   ["重新打标签", "Re-tag"],
   galClear:     ["清空", "Clear all"],
 
   // ---- 噩梦流程 ----
