@@ -547,8 +547,9 @@ export function cleanMotifs(raw, form) {
 //   于是 —— 5/5 次凭空多出一条狗和一个朋友，0/5 次画到梦真正讲的事。
 //   放到 1200 字之后：0/5 凭空添人添狗，3/5 抓到核心。
 // 200 这个数大概是当年按"一句话的梦"定的；语音输入进来之后就不成立了。
-// 上限仍然要有（防超长输入把 prompt 撑爆），但要够装下一个正常口述的梦。
-const DREAM_FOR_SCENE = 1200;
+// 上限仍然要有（防超长输入把 prompt 撑爆），但要够装下一个正常口述的梦 ——
+// 4000 字约等于连说十分钟，比 gpt-4o-mini 的上下文便宜得多，不值得为省这点钱冒切掉内容的险。
+const DREAM_FOR_SCENE = 4000;
 
 // ---------- 合并版：吃 DreamForm，一次调用产出场景+标签+开场白 ----------
 // 取代 interpretDream / interpretNightmare 两个"各读一遍原文"的函数：这里不再重新判断梦，
@@ -1086,8 +1087,16 @@ export function needsPunctuation(text) {
   const marks = (t.match(new RegExp(PUNCT_RE, "g")) || []).length;
   return marks / t.length < 0.02;                     // 基本没有停顿符号 = 多半是语音输入
 }
+// 补标点能处理多长。语音输入一说就是上千字（实测一段森林梦 1009 字），
+// 【截断和校验必须对着同一段文字】—— 见下面 sent。
+const PUNCT_MAX = 4000;
 async function punctuate(text) {
   if (!needsPunctuation(text)) return null;
+  // 【原来这里是 bug】发出去的是 slice(0,800)，校验却拿【全文】比。
+  // 于是任何超过 800 字的梦，"去掉标点必须逐字相同"这一条【永远不可能成立】，
+  // 结果是长梦被静默丢弃、一个标点都不加，日志里还写着"字被改动了"——
+  // 一个我自己加的守卫，把功能悄悄关掉了。
+  const sent = String(text).slice(0, PUNCT_MAX);
   const system = `给下面这段口述的梦境加上标点，让它读起来顺畅。
 【绝对禁止】增删或改动任何一个字、任何一个词，也不许调整语序、不许分段改写、不许修正错别字或语病。
 你唯一被允许做的事是【插入标点符号】（，。！？、；：）。
@@ -1096,16 +1105,17 @@ async function punctuate(text) {
   try {
     const r = await client.chat.completions.create({
       model: "gpt-4o-mini",
-      messages: [{ role: "system", content: system }, { role: "user", content: String(text).slice(0, 800) }],
+      messages: [{ role: "system", content: system }, { role: "user", content: sent }],
       temperature: 0,
     });
     const out = String(r.choices[0].message.content || "").trim();
     // 【校验】去掉标点后必须逐字相同，否则说明它改了字——宁可不加标点，也不能篡改用户的原话
-    if (!out || stripPunct(out) !== stripPunct(text)) {
+    if (!out || stripPunct(out) !== stripPunct(sent)) {
       console.log("补标点被否决（字被改动了），保留原文:", String(text).slice(0, 20));
       return null;
     }
-    return out;
+    // 超长时只加工了前 PUNCT_MAX 字，剩下的原样接回去 —— 绝不丢字
+    return out + String(text).slice(PUNCT_MAX);
   } catch (e) { console.error("补标点失败，保留原文:", e.message); return null; }
 }
 

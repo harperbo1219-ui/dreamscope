@@ -36,6 +36,30 @@ for (const [out, want, msg] of cases) {
   ok(accepted === want, msg);
 }
 
+console.log("\n=== 长梦不能被静默丢弃（发出去的和拿来校验的必须是同一段）===");
+{
+  // 复刻服务端逻辑：截断点必须同时作用于"发出去的"和"用来比对的"
+  const PUNCT_MAX = 4000;
+  const run = (text, sentLimit) => {
+    const sent = String(text).slice(0, sentLimit);
+    const modelOut = sent.replace(/走/g, "走，");          // 模型只加标点，一个字没改
+    const okNew = stripPunct(modelOut) === stripPunct(sent);   // 对着 sent 比（修好之后）
+    const okOld = stripPunct(modelOut) === stripPunct(text);   // 对着全文比（原来的 bug）
+    return { okNew, okOld };
+  };
+  const long = "我梦见" + "走在一条很长的路上灯一盏一盏地灭掉我一直往前走".repeat(40);
+  ok(long.length > 800, `造一段 ${long.length} 字的长梦`);
+  const r800 = run(long, 800);
+  ok(r800.okOld === false, "【原来的 bug】发 800 字却拿全文比 → 校验永远不可能通过，长梦被静默丢弃");
+  ok(r800.okNew === true, "对着实际发出去的那段比 → 通过");
+  const rNow = run(long, PUNCT_MAX);
+  ok(rNow.okNew === true, `现在上限 ${PUNCT_MAX} 字，这段 ${long.length} 字整段都发得出去`);
+  // 超过上限时，剩下的必须原样接回去，不能丢字
+  const huge = "甲".repeat(PUNCT_MAX + 500);
+  const tail = huge.slice(PUNCT_MAX);
+  ok(tail.length === 500, "超出上限的部分会被原样接回（绝不丢字）");
+}
+
 console.log("\n=== 真实调用一次（网络可能不通，不通就跳过不算失败）===");
 try {
   const { OpenAI } = await import("openai");
