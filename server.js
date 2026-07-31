@@ -581,7 +581,8 @@ Reading:
 Rules:
 1. Build the scene around the given setting and entities — use them; do not invent major new objects or drop the named ones.
 2. ${darkGuide}
-3. First-person view — only what the dreamer sees, never their own body or face. People, animals and creatures appear without facial features. Name them plainly ("a friend", "a large dog"); never describe them as shadows, silhouettes, dark shapes or presences — how they are drawn is decided elsewhere. No text or letters in the scene.
+3. First-person view — only what the dreamer sees, never their own body or face. People, animals and creatures appear without facial features. Refer to whatever is actually there in plain words; never describe it as a shadow, a silhouette, a dark shape or a presence — how it is drawn is decided elsewhere. No text or letters in the scene.
+3b. NEVER add a person, an animal or a creature that the dream does not mention. If the dream names none, the scene has none — paint the place, the light and the feeling instead. An empty, quiet scene is correct; inventing company to fill it is not.
 4. Scene in English, concrete and paintable, 1-3 sentences.
 
 Also choose 2-5 tags using ONLY words from this fixed list: ${TAG_VOCAB}.
