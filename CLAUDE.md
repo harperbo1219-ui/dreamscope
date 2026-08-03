@@ -29,8 +29,26 @@ node --env-file=config.env test-storage.mjs      # 跑在临时库上，不碰�
 node --env-file=config.env evals/classify.mjs    # 只发文字调用，40 秒，改 prompt 后必跑
 ```
 
-`evals/*.mjs` 里带出图的（`run` / `doodle` / `resolve`）一次十几分钟、要花钱，
+固定评测集那 15 个梦有**两种跑法，梦一个都不减**（英文、含糊、彩笔那几个正是边界情况）：
+
+```bash
+node --env-file=config.env evals/run.mjs --no-image <改了什么>   # 快速：25 秒，约 1 美分
+node --env-file=config.env evals/run.mjs <改了什么>              # 完整：出图 + 联系表，十几分钟，要花钱
+```
+
+**快速模式跑到 `buildScenePrompt` 为止就返回**（服务端认 `noImage:true` 这一个字段），
+只比判定那七格：`valence / intensity / setting / entities / darkness / useNightmareStyle / offerChatGuide`。
+改 UI、改路由、改阈值时用它 —— 出图对这七格没有任何影响，跑图纯属烧钱。
+它**不写库、不落图片文件**，默认 4 路并发（`--jobs=N` 可调；出图那条路**绝不并发**，见下）。
+
+两种模式的结果文件分开命名（`fast-*` / `eval-*`），各自跟自己那条线 diff ——
+一次不出图的快跑要是顶掉了完整基线，下次完整跑会因为 `critique` 这一栏凭空多出一堆假变化。
+
+`evals/*.mjs` 里带出图的（`run`（不加 `--no-image`）/ `doodle` / `resolve`）一次十几分钟、要花钱，
 **跑的时候别同时在网页上生成** —— 会和你抢同一条代理，实测把一次出图从 41 秒拖到 115 秒。
+
+交互和链路（点了有没有反应、断网会不会不吭声）脚本管不了，走 **`手动测试清单.md`** 人过一遍。
+故意不做自动化 UI 测试：要抓的恰恰是「能点但感觉不对」。
 
 ---
 

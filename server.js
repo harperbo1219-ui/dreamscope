@@ -884,6 +884,37 @@ app.post("/generate", async (req, res) => {
         : "这个梦听起来不轻松。想聊聊吗——如果多一点力量或陪伴，它会不会不一样？";
     }
 
+    // ---------- 快速模式：跑到 buildScenePrompt 为止就收手 ----------
+    // 判定字段（valence/intensity/setting/entities/darkness/nmStyle/chat）此刻全部已在手上，
+    // 出图/自检/入库对它们没有任何影响 —— 所以 UI 改造期只想确认「判定有没有走位」时，
+    // 后面那截纯属烧钱。这里提前返回，【绝不写库】（也不产生任何图片文件）。
+    // 唯一的入口是显式的 noImage:true，正常前端一个字都没改。
+    if (req.body?.noImage === true) {
+      seg.t_server_total = Date.now() - tAll;
+      console.log(
+        `⏱ generate(noImage) ${seg.t_server_total}ms = 提取${seg.t_extract} 场景${seg.t_scene}` +
+        ` | 风格:${style.key} 噩梦?:${cls.isNightmare}` + (cls.route ? ` darkness:${cls.route.darkness}` : "") +
+        ` | 原梦:${dream.slice(0, 24)}`
+      );
+      return res.json({
+        noImage: true,
+        style: style.key, seg,
+        isNightmare: cls.isNightmare, offerChatGuide, opener,
+        scene: interpreted.scene, tags: interpreted.tags, layout,
+        valence: cls.form ? cls.form.valence : null,
+        intensity: cls.form ? cls.form.intensity : null,
+        darkness: cls.route ? cls.route.darkness : null,
+        useNightmareStyle: cls.route ? cls.route.useNightmareStyle : null,
+        language: cls.form ? cls.form.language : null,
+        entities: cls.form ? cls.form.entities : null,
+        setting: cls.form ? cls.form.setting : null,
+        // 出图 prompt 原样回传：想核对三层（画风/调色板/场景）有没有互相顶掉，看它就够了
+        prompt,
+        // 下面这些在快速模式里必然为空，显式写出来，免得调用方以为是丢了
+        image: null, dreamId: null, seed: null, echo: "", reflection: null, series: null,
+      });
+    }
+
     // 回声：与出图并发，找画廊里的意象呼应（找不到就是空串）
     const echo = await timed(seg, "t_echo", () => recallEcho(dream, cls.form || { setting: "", entities: [] }, digest));
     console.log(
@@ -1357,6 +1388,123 @@ app.post("/nightmare-chat", async (req, res) => {
       imageNote: typeof out.imageNote === "string" ? out.imageNote.slice(0, 300) : "" });
   } catch (err) {
     console.error("噩梦对话失败:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- 一段观察，写给孩子听 ----------
+// 【纯新增】writeReflection 一个字没动 —— 那一版是写给大人的（"语气平静，不热情
+// 也不冷淡"、第二人称、不许出现数字），reflect.html 继续用它。
+//
+// 这一版的不同只在【说给谁听】：句子短、词简单、可以有一点温度。
+// 但那三条底线一条都没松：只观察不解释、不诊断不建议、不说"你进步了"。
+// 对一个五岁的孩子尤其不能松 —— 他不会怀疑你说的话。
+app.post("/observe", async (req, res) => {
+  try {
+    if (!req.guestId) return res.json({ text: "" });
+    updateProfile(req.guestId);
+    const p = getProfile(req.guestId);
+    if (!p || p.dream_count < 3) return res.json({ text: "" });   // 太少就没什么可观察的
+    const lang = req.body?.language === "en" ? "en" : "zh";
+    let motifs = [];
+    try { motifs = JSON.parse(p.top_motifs || "[]"); } catch { motifs = []; }
+    const places = motifs.filter(m => m.kind === "setting").map(m => m.text);
+    const beings = motifs.filter(m => m.kind !== "setting").map(m => m.text);
+    const days = Math.max(1, Math.round((p.last_dream_at - p.first_dream_at) / 86400000));
+    // 【不喂次数】喂了模型就会把数字抄进正文。只给顺序和类别，这已经够表达"常常"
+    const facts = [
+      `记录跨度：${days > 60 ? "好几个月" : days > 21 ? "几周" : "最近这些天"}`,
+      places.length ? `反复出现的地方，从最常到较少：${places.join("、")}` : "",
+      beings.length ? `反复出现的人或动物，从最常到较少：${beings.join("、")}` : "",
+      Number(p.avg_valence) > 0.3 ? "梦大多是明亮的" : "",
+      Number(p.avg_valence) < -0.2 ? "梦里常常有让人不安的东西" : "",
+      Number(p.sketch_rate) > 0.3 ? "常常动手画几笔来说明画面" : "",
+      Number(p.colour_rate) > 0.3 ? "画的时候用过彩色的笔" : "",
+    ].filter(Boolean).join("；");
+
+    const system = `你在对一个【小孩子】说话，说的是他自己记下来的那些梦。
+
+${lang === "en" ? "用英文写。" : "用中文写。"}
+
+怎么说：
+- 句子要短。用他会说的词。不要用"呈现""倾向""情绪状态"这种词。
+- 可以有一点温度，像大人蹲下来和他说话，但不要哄、不要夸。
+- 直接说你看见了什么："水在你的梦里出现过好多次""你梦里的猫总是认得你"。
+
+不许做的：
+- 不解释这些梦是什么意思。不猜他心里在想什么。
+- 不诊断、不建议、不安慰、不预测。
+- 不说"你长大了""你变勇敢了""越来越好"这类话 —— 那是在替他下结论。
+- 不出现任何数字或数量词（包括"两次""好几个""一半"）。
+- 不列清单，写成连着的两三句话。
+
+这些是他记下来的东西：${facts}
+
+严格返回 JSON：{"text":"两三句话"}`;
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "system", content: system }, { role: "user", content: "说说他的梦。" }],
+      response_format: { type: "json_object" }, temperature: 0.6,
+    });
+    let text = String(JSON.parse(r.choices[0].message.content).text || "").trim();
+    // 再守一道：模型偶尔仍会写进数字或"进步"这类词
+    if (/[0-9０-９]|两次|多次|好几|一半|进步|成长了|越来越/.test(text)) {
+      console.warn("observe 触到守卫，丢弃重来一次：", text.slice(0, 40));
+      text = "";
+    }
+    res.json({ text });
+  } catch (err) {
+    console.error("kid 观察失败:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------- 把这个梦重讲一遍：以【用户自己说出的结局】收尾 ----------
+// 【纯新增】不改动任何现有 prompt / 阈值 / 返回格式。给 app.html 的 151 屏当 new story 用。
+//
+// 硬规则和 routeResolve 是同一条：结局必须来自用户在对话里说过的话。
+// 这不是文风偏好，是作品的地基 —— 「不问就美化」一旦从这里漏进来，
+// 那张解法图就变成了机器替他和解，而不是他自己走到那儿。
+// 所以 prompt 里写死三件事：只许用原梦和他说过的意象、结局必须是他给的那个、
+// 不许总结教训。没有用户发言就直接返回空串，宁可不显示。
+app.post("/retell", async (req, res) => {
+  try {
+    const { dream, chat = [], language = "zh" } = req.body || {};
+    if (!dream) return res.status(400).json({ error: "缺少梦境" });
+    const said = (Array.isArray(chat) ? chat : [])
+      .filter(m => m && m.role === "user" && typeof m.content === "string")
+      .map(m => m.content.trim()).filter(Boolean);
+    if (!said.length) return res.json({ story: "" });   // 他没说过话，就没有"他的结局"
+    const lang = language === "en" ? "English" : "Chinese";
+    const system = `你把一个梦重讲一遍。原来的梦是：「${dream}」
+
+做梦的人后来和向导聊过，他自己说出了这个梦该怎么收场。他说过的话，按先后：
+${said.map((s, i) => `${i + 1}) ${s}`).join("\n")}
+
+规则：
+1. 用 ${lang} 写，第一人称，现在时，3-5 句，像在讲一个短短的睡前故事。
+2. 前半段仍是原来那个梦 —— 用原梦里的东西，不要淡化它有多吓人。
+3. 后半段转向【他自己给的那个结局】。转折必须用他说过的意象和办法，
+   不许换成别的、不许升级、不许发明他没提过的人或物。
+4. 【最后一句必须是他的结局】。如果他的话很朴素（比如"我们一定打得过"），
+   就朴素地写出来，不要替他润色成漂亮话。
+5. 绝不分析、绝不点评、绝不写"我明白了…""我学会了…"这类总结。
+   只讲发生了什么，讲完就停。
+6. 不要加标题，不要引号，不要分段。
+
+严格 JSON：{"story":"重讲的那一段"}`;
+    const t0 = Date.now();
+    const r = await client.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "system", content: system }, { role: "user", content: "重讲一遍。" }],
+      response_format: { type: "json_object" },
+      temperature: 0.7,
+    });
+    const out = JSON.parse(r.choices[0].message.content);
+    console.log(`重讲 ${Date.now() - t0}ms | ${String(out.story || "").slice(0, 40)}`);
+    res.json({ story: String(out.story || "").trim() });
+  } catch (err) {
+    console.error("重讲失败:", err.message);
     res.status(500).json({ error: err.message });
   }
 });

@@ -1,0 +1,2246 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<title>DreamScope</title>
+<!--
+  手机版多屏界面（393 × 852 基准）。
+  【这是一个新文件】kaleidoscope.html 一个字都没动，两边可以随时对照、随时回退。
+  后端也一个字没动：下面每一个接口、每一个请求字段和返回字段，都和 kaleidoscope.html 用的完全一样。
+
+    152 Choose a Style ──选一种──▶ 12 Record ⇄ 153 Draw
+                                      │ Finish
+                                      ▼
+                            13 Analyzing（好梦自动跳；噩梦破例出一颗按钮）
+                             ├ 好梦 ─▶ 14 Edit ──Regenerate──▶ 13 ──▶ 14
+                             │           │ Enter Kaleidoscope（= 收藏/批准）
+                             │           ▼
+                             │        15 DreamScope ──Finish──▶ 16
+                             └ 噩梦 ─▶ 150 对话 ──resolved 自动──▶ 13 ──▶ 151 ──Finish──▶ 16
+
+    16 Dream Diary 网格 ⇄ 17 Dream Diary 日历      点开一张 ─▶ 143 Dream Details
+                                                                ├ Enter    ─▶ 15
+                                                                └ Continue ─▶ 146 ─▶ 13 ─▶ 14
+-->
+<style>
+  :root{
+    --bg:#ffffff; --soft:#f4f3f0; --ph:#dcdcda; --line:#e7e5df;
+    --ink:#1b1c21; --mut:#8a8d99; --accent:#6d5ae0; --accent-soft:#f0edff;
+    --m-night:#e4ebf3; --m-anx:#f6f1e6; --m-sweet:#fbeaf1;     /* 情绪档底色 */
+    --pad:18px; --finish:84px; --tabs:66px;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:#e9e9e7;overflow:hidden}
+  body{
+    color:var(--ink);
+    /* 【不挂 Google Fonts】装置现场可能没网，CDN 一挂就掉回宋体，整套版式当场垮 */
+    font-family:"Avenir Next","Segoe UI",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .app{position:relative;width:min(100vw,393px);height:min(100vh,852px);background:var(--bg);overflow:hidden}
+  @media (min-width:420px) and (min-height:880px){
+    .app{border-radius:30px; box-shadow:0 20px 60px rgba(0,0,0,.14)}
+  }
+
+  .screen{position:absolute;inset:0;display:none;flex-direction:column}
+  .screen.on{display:flex}
+  .body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 var(--pad) 24px}
+  .screen.has-finish .body{padding-bottom:calc(var(--finish) + 12px)}
+  .screen.has-tabs .body{padding-bottom:calc(var(--tabs) + 16px)}
+
+  /* ---------- 顶栏：返回箭头单独一行，标题居中加粗 ---------- */
+  .hdr{flex:none;padding:14px var(--pad) 4px}
+  .hdr-top{display:flex;align-items:center;justify-content:space-between;height:30px}
+  .hdr h1{margin:12px 0 0;font-size:21px;font-weight:700;text-align:center;color:var(--ink)}
+  .back{width:30px;height:30px;flex:none;display:flex;align-items:center;justify-content:center;
+    background:transparent;border:none;border-radius:50%;color:var(--ink);
+    font:inherit;font-size:22px;line-height:1;cursor:pointer;padding:0}
+  .back:active{color:var(--accent)}
+  .hdr .slot{width:30px;height:30px;flex:none}
+  /* 视图开关（16 ⇄ 17）*/
+  .vswitch{width:52px;height:29px;flex:none;border-radius:99px;background:var(--ph);
+    position:relative;cursor:pointer;padding:0;border:none;transition:background .18s}
+  .vswitch i{position:absolute;top:3px;left:3px;width:23px;height:23px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:left .18s}
+  .vswitch.on{background:var(--accent)}
+  .vswitch.on i{left:26px}
+
+  /* ---------- 底部主键 / tab 栏 ---------- */
+  .finish-bar{position:absolute;left:0;right:0;bottom:0;height:var(--finish);
+    display:flex;align-items:center;justify-content:center;padding:0 var(--pad) 20px;
+    background:linear-gradient(to top,#fff 60%,rgba(255,255,255,0))}
+  .finish-bar button{min-width:150px;padding:0 34px;height:50px;border-radius:25px;border:none;
+    background:var(--accent);color:#fff;font:inherit;font-size:16px;font-weight:600;cursor:pointer;
+    box-shadow:0 6px 18px rgba(109,90,224,.26)}
+  .finish-bar button:disabled{opacity:.4;box-shadow:none}
+  .tabs{position:absolute;left:0;right:0;bottom:0;height:var(--tabs);display:flex;align-items:center;
+    background:var(--soft);border-top:1px solid var(--line)}
+  .tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;
+    font:inherit;font-size:10.5px;color:#b4b7c0;padding:0;cursor:default}
+  .tab .dot{width:22px;height:22px;border-radius:50%;background:#cfd0d4}
+  .tab.live{color:#4a4d58;cursor:pointer}
+  /* 那个大紫圆【只给 New Dream】—— 三个都紫就没有主次了 */
+  .tab[data-t="new"] .dot{width:34px;height:34px;background:var(--accent);color:#fff;font-size:20px;
+    line-height:34px;text-align:center;box-shadow:0 3px 10px rgba(109,90,224,.3)}
+  .tab.cur{color:var(--accent)}
+  .tab.cur .dot{background:var(--accent)}
+
+  /* ---------- 通用 ---------- */
+  button,label.btn{background:var(--soft);color:#3a3d47;border:none;border-radius:999px;
+    padding:10px 15px;font:inherit;font-size:13px;cursor:pointer}
+  button:active{background:#eceae5}
+  button.active{background:var(--accent);color:#fff;font-weight:600}
+  .hint{font-size:12px;color:var(--mut);line-height:1.75}
+  .hint b{color:#4a4d58}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .field-label{font-size:15px;font-weight:700;color:var(--ink);margin:26px 0 10px}
+  .status{font-size:12.5px;line-height:1.7;color:var(--mut);margin:14px 0 12px;min-height:18px}
+
+  /* ---------- 152 选风格 ---------- */
+  #s152 .body{display:flex;flex-direction:column;overflow:hidden;padding-bottom:18px}
+  .lead{font-size:12.5px;color:var(--mut);line-height:1.6;margin:14px 2px 12px;flex:none}
+  .style-grid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:1fr;gap:12px}
+  .style-cell{position:relative;display:block;padding:0;border:none;border-radius:18px;overflow:hidden;
+    background:var(--ph);cursor:pointer}
+  .style-cell:active{transform:scale(.98)}
+  .style-cell img{width:100%;height:100%;object-fit:cover;display:block}
+  .style-cell .glyph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    font-size:30px;color:#fff;opacity:.85}
+  .style-cell.dice{background:var(--accent-soft)}
+  .style-cell.dice .glyph{color:var(--accent);opacity:1;font-size:34px}
+  .style-cell .tag{position:absolute;left:8px;bottom:8px;background:rgba(255,255,255,.94);color:var(--ink);
+    font-size:12px;font-weight:600;padding:5px 11px;border-radius:999px;box-shadow:0 1px 5px rgba(0,0,0,.12)}
+  .style-cell.empty{background:var(--soft);cursor:default}
+  .style-cell.empty:active{transform:none}
+  .style-cell.empty i{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    font-style:normal;font-size:11px;color:#bcbfc7;letter-spacing:.06em;text-align:center;padding:0 10px}
+
+  /* ---------- 12 / 146 record ---------- */
+  .mic-wrap{display:flex;flex-direction:column;align-items:center;margin-top:14px}
+  .mic-big{width:min(50vw,182px);aspect-ratio:1/1;border-radius:50%;padding:0;border:none;
+    background:var(--ph);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .18s}
+  .mic-big svg{width:38%;height:38%;stroke:#8e9099;fill:none;stroke-width:1.7;
+    stroke-linecap:round;stroke-linejoin:round;transition:stroke .18s}
+  .mic-big.rec{background:var(--accent);animation:pulse 1.5s ease-in-out infinite}
+  .mic-big.rec svg{stroke:#fff}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(109,90,224,.32)}50%{box-shadow:0 0 0 16px rgba(109,90,224,0)}}
+  .mic-cap{font-size:13.5px;color:var(--mut);margin:12px 0 0;text-align:center}
+  .mic-cap.rec{color:var(--accent);font-weight:600}
+  .two-acts{display:flex;justify-content:center;gap:26px;margin-top:22px}
+  .act{display:flex;flex-direction:column;align-items:center;gap:8px}
+  .act-sq{width:72px;height:72px;border-radius:18px;padding:0;border:none;background:var(--ph);
+    display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .act-sq svg{width:34px;height:34px;stroke:#8e9099;fill:none;stroke-width:1.7;
+    stroke-linecap:round;stroke-linejoin:round}
+  .act-sq.on{background:var(--accent)}
+  .act-sq.on svg{stroke:#fff}
+  .act span{font-size:13px;color:#5c5f6a}
+  textarea.dream{width:100%;min-height:160px;resize:none;background:var(--ph);color:var(--ink);
+    border:2px solid transparent;border-radius:16px;padding:14px;font:inherit;font-size:15px;
+    line-height:1.65;outline:none}
+  textarea.dream::placeholder{color:#96989f}
+  textarea.dream:focus{border-color:var(--accent);background:var(--soft)}
+  .slot-dream{flex:1;min-width:0;display:flex}
+  /* 146：接着哪一个梦，得看得见 */
+  .cont-of{display:flex;align-items:center;gap:11px;background:var(--soft);border-radius:16px;padding:10px;margin-top:14px}
+  .cont-of img{width:54px;height:54px;border-radius:12px;object-fit:cover;flex:none;background:var(--ph)}
+  .cont-of p{margin:0;font-size:12px;line-height:1.5;color:#5c5f6a;overflow:hidden;max-height:36px}
+
+  /* ---------- 153 draw ---------- */
+  #sketch{width:100%;aspect-ratio:1/1;display:block;margin:12px 0;background:var(--ph);
+    border:none;border-radius:16px;cursor:crosshair;touch-action:none}
+  #penBar{display:flex;gap:6px;align-items:center;justify-content:space-between}
+  #penBar .pen{width:34px;height:34px;flex:none;padding:0;border-radius:50%;cursor:pointer}
+  #penW{width:100%;margin:16px 0 0;accent-color:var(--accent)}
+  .hdr-tools{display:flex;gap:6px}
+  .hdr-tools button{width:30px;height:30px;padding:0;border-radius:50%;background:var(--soft);
+    color:#5c5f6a;font-size:14px;line-height:1;display:flex;align-items:center;justify-content:center}
+  .sketch-read{font-size:12px;line-height:1.6;color:var(--accent);word-break:break-word;margin-top:10px}
+  .say-row{display:flex;align-items:stretch;gap:14px}
+  .mic-small{width:74px;height:74px;flex:none;align-self:center;border-radius:50%;padding:0;border:none;
+    background:var(--ph);display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .mic-small svg{width:30px;height:30px;stroke:#8e9099;fill:none;stroke-width:1.7;
+    stroke-linecap:round;stroke-linejoin:round}
+  .mic-small.rec{background:var(--accent);animation:pulse 1.5s ease-in-out infinite}
+  .mic-small.rec svg{stroke:#fff}
+  .say-row textarea.dream{min-height:150px}
+
+  /* ---------- 13 analyzing ---------- */
+  #s13 .body{display:flex;flex-direction:column;align-items:center}
+  .wait-circle{width:min(56vw,208px);aspect-ratio:1/1;border-radius:50%;margin-top:52px;
+    background:var(--ph);display:flex;align-items:center;justify-content:center;
+    animation:breathe 2.4s ease-in-out infinite}
+  .wait-circle svg{width:42%;height:42%;stroke:#b0b2b8;fill:none;stroke-width:1.6}
+  @keyframes breathe{0%,100%{opacity:1}50%{opacity:.55}}
+  @keyframes fadein{to{opacity:1}}
+  /* 骨架 Tag：分析和出图是同一次请求回来的，没有「分析好了、图还没好」的中间时刻，
+     所以这四条永远不会有内容 —— 它们是加载装饰，不是数据 */
+  .skel-tags{display:flex;flex-wrap:wrap;gap:9px;margin-top:40px;justify-content:center;padding:0 4px}
+  .skel-tags span{display:block;background:var(--accent-soft);color:var(--accent);border-radius:99px;
+    padding:7px 14px;font-size:12.5px;font-weight:600;opacity:0;animation:fadein .3s ease forwards}
+  .skel-tags i{display:block;width:88px;height:30px;border-radius:99px;background:var(--soft);
+    animation:breathe 1.8s ease-in-out infinite}
+  .skel-tags i:nth-child(2){animation-delay:.2s}
+  .skel-tags i:nth-child(3){animation-delay:.4s}
+  .skel-tags i:nth-child(4){animation-delay:.6s}
+  .wait-note{font-size:12.5px;color:var(--mut);margin-top:26px;text-align:center;line-height:1.7}
+  /* 等的时候读他自己刚说的话 —— 这 60 秒本来就有东西可以给，不该是一片灰 */
+  .said{margin-top:30px;min-height:96px;display:flex;flex-direction:column;justify-content:center;
+    gap:10px;padding:0 6px;width:100%}
+  .said p{margin:0;font-size:16.5px;line-height:1.8;color:var(--ink);text-align:center;
+    opacity:0;transition:opacity 1.1s ease}
+  .said p.on{opacity:1}
+  .said p.dim{opacity:.28}
+  .wait-act{margin-top:26px;display:none;flex-direction:column;align-items:center;gap:12px}
+  .wait-act button{background:var(--accent);color:#fff;font-weight:600;padding:13px 30px;border-radius:25px;font-size:15px}
+  .wait-act .again{background:var(--soft);color:#3a3d47;font-weight:400}
+
+  /* ---------- 14 edit ----------
+     【这一屏不许滚动】图用 flex 吃掉剩下的高度、自己缩，
+     下面那几件（两个方块 / Edit Prompt）高度固定，换任何机型都不会被挤到屏幕外。 */
+  #s14 .body{display:flex;flex-direction:column;overflow:hidden}
+  .pic-fit{flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center;margin-top:6px}
+  #s14 .echo,#s14 .two-acts,#s14 .prompt-label,#s14 .prompt-row{flex:none}
+  .canvas-wrap{position:relative;height:100%;aspect-ratio:1/1;width:auto;max-width:100%;
+    border-radius:20px;overflow:hidden;background:var(--soft)}
+  .canvas-wrap img{width:100%;height:100%;object-fit:cover;display:block}
+  #overlay{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:none}
+  #overlay.on{display:block;cursor:crosshair}
+  .canvas-wrap.shook{animation:shook .5s ease-out}
+  @keyframes shook{0%{transform:translateX(0)}20%{transform:translateX(-7px) rotate(-.7deg)}
+    45%{transform:translateX(6px) rotate(.6deg)}70%{transform:translateX(-3px)}100%{transform:translateX(0)}}
+  .echo{font-size:13px;line-height:1.7;color:var(--accent);text-align:center;margin:14px 2px 0}
+  .prompt-label{font-size:13px;color:var(--mut);margin:22px 0 8px}
+  .prompt-row{display:flex;align-items:center;gap:10px;background:var(--ph);border-radius:26px;padding:6px 8px 6px 6px;
+    border:2px solid transparent}
+  .prompt-row:focus-within{border-color:var(--accent);background:var(--soft)}
+  .mic-inline{width:40px;height:40px;flex:none;border-radius:50%;padding:0;border:none;background:#fff;
+    display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .mic-inline svg{width:20px;height:20px;stroke:#8e9099;fill:none;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round}
+  .mic-inline.rec{background:var(--accent);animation:pulse 1.5s ease-in-out infinite}
+  .mic-inline.rec svg{stroke:#fff}
+  .prompt-row input{flex:1;min-width:0;background:none;border:none;outline:none;font:inherit;font-size:14px;color:var(--ink)}
+  .prompt-row input::placeholder{color:#96989f}
+
+  /* ---------- 15 kaleidoscope：整屏只有这一个圆，居中占住中间 ---------- */
+  #s15 .body{display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
+  #gl{width:min(88vw,340px);height:min(88vw,340px);display:block;border-radius:50%;
+    clip-path:circle(50% at 50% 50%);touch-action:none;background:var(--soft)}
+  .cap{font-size:13px;color:var(--mut);text-align:center;margin:22px 0 0}
+
+  /* ---------- 150 对话 ---------- */
+  #s150 .body{padding-bottom:calc(var(--finish) + 12px)}
+  .bubbles{display:flex;flex-direction:column;gap:12px;margin-top:14px}
+  .bub{max-width:84%;padding:12px 15px;border-radius:18px;font-size:14px;line-height:1.65}
+  .bub.ai{align-self:flex-start;background:var(--soft);color:var(--ink);border-bottom-left-radius:6px}
+  .bub.me{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:6px}
+  .bub.sys{align-self:center;background:none;color:var(--mut);font-size:12px;text-align:center;padding:4px}
+  .choice{display:flex;gap:10px;align-self:flex-start;margin-top:2px}
+  .choice button{background:var(--accent-soft);color:var(--accent);font-weight:600;padding:11px 20px;font-size:13.5px}
+  .answer-bar{position:absolute;left:0;right:0;bottom:0;height:var(--finish);display:flex;align-items:center;
+    gap:10px;padding:0 var(--pad) 20px;background:linear-gradient(to top,#fff 60%,rgba(255,255,255,0))}
+  .answer-bar input{flex:1;min-width:0;background:var(--ph);border:2px solid transparent;border-radius:25px;
+    padding:13px 18px;font:inherit;font-size:14px;outline:none;color:var(--ink)}
+  .answer-bar input:focus{border-color:var(--accent);background:var(--soft)}
+  .answer-bar .mic-small{width:50px;height:50px}
+  .answer-bar .mic-small svg{width:22px;height:22px}
+
+  /* ---------- 151 reframe ---------- */
+  .morph{position:relative;width:100%;aspect-ratio:1/1;border-radius:20px;overflow:hidden;background:var(--soft);margin-top:6px}
+  .morph img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+  .story{background:var(--soft);border-radius:18px;padding:15px;margin-top:18px}
+  .story h3{margin:0 0 8px;font-size:12.5px;color:var(--mut);font-weight:600}
+  .story p{margin:0;font-size:15px;line-height:1.7;color:var(--ink)}
+
+  /* ---------- 16 / 17 diary ---------- */
+  .filters{margin:12px 0 14px}
+  .frow{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
+  .frow button{flex:none;font-size:13px;padding:8px 16px}
+  .frow.motifs{margin-top:8px}
+  .frow.motifs button{font-size:12.5px;padding:7px 13px;display:flex;align-items:center;gap:6px}
+  .frow.motifs button i{font-style:normal;font-size:10.5px;opacity:.55}
+  /* 系列：向右错开一点露出边，角上标张数 */
+  .dcard.stack{position:relative;box-shadow:5px -5px 0 -1px var(--ph), 10px -10px 0 -2px #e8e7e3}
+  .dcard .cnt{position:absolute;right:10px;top:10px;background:var(--accent);color:#fff;font-size:11px;
+    font-weight:700;min-width:22px;height:22px;line-height:22px;border-radius:99px;text-align:center}
+  /* 系列页 */
+  .ser-strip{display:flex;gap:14px;overflow-x:auto;padding:4px 0 10px;scroll-snap-type:x mandatory}
+  .ser-item{flex:none;width:82%;scroll-snap-align:center;cursor:pointer}
+  .ser-pic{position:relative;width:100%;aspect-ratio:1/1;border-radius:20px;overflow:hidden;background:var(--soft)}
+  .ser-pic img{width:100%;height:100%;object-fit:cover;display:block}
+  .ser-pic .n{position:absolute;left:10px;top:10px;background:rgba(255,255,255,.94);color:var(--ink);
+    font-size:12px;font-weight:700;width:26px;height:26px;line-height:26px;border-radius:99px;text-align:center}
+  .ser-d{margin:12px 0 6px;font-size:12px;color:var(--mut)}
+  .ser-t{margin:0 0 14px;font-size:14px;line-height:1.65;color:#3a3d47}
+  /* 成长报告里的那段观察 */
+  .obs{background:var(--soft);border-radius:20px;padding:18px}
+  .obs p{margin:0;font-size:16px;line-height:1.85;color:var(--ink)}
+  .obs .play{margin-top:16px;background:#fff;width:46px;height:46px;padding:0;border-radius:50%;
+    display:flex;align-items:center;justify-content:center}
+  .obs .play svg{width:22px;height:22px;stroke:var(--accent);fill:none;stroke-width:1.8;
+    stroke-linecap:round;stroke-linejoin:round}
+  .obs .play:active{background:var(--accent-soft)}
+  .obs .thin{color:var(--mut);font-size:13px;line-height:1.7}
+  .cards{display:flex;flex-wrap:wrap;gap:12px}
+  .dcard{width:calc(50% - 6px);border-radius:16px;padding:12px;background:var(--soft);cursor:pointer;border:none;
+    font:inherit;text-align:left;display:flex;flex-direction:column;gap:8px}
+  .dcard:active{transform:scale(.985)}
+  .dcard .d{font-size:12px;color:#5c5f6a}
+  .dcard .pic{width:100%;aspect-ratio:1/1;border-radius:50%;overflow:hidden;background:var(--ph)}
+  .dcard .pic img{width:100%;height:100%;object-fit:cover;display:block}
+  .dcard .t{font-size:11.5px;color:#5c5f6a;line-height:1.45;max-height:33px;overflow:hidden}
+  .empty-note{font-size:13px;color:var(--mut);text-align:center;margin-top:60px;line-height:1.8}
+  .month{display:flex;align-items:center;justify-content:center;gap:18px;margin:8px 0 14px}
+  .month b{font-size:17px;font-weight:600;min-width:96px;text-align:center}
+  .month button{width:32px;height:32px;padding:0;border-radius:50%;font-size:15px;line-height:1}
+  .cal{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid var(--ink);border-left:1px solid var(--ink)}
+  .cal div{aspect-ratio:1/1;border-right:1px solid var(--ink);border-bottom:1px solid var(--ink);
+    position:relative;display:flex;align-items:center;justify-content:center;font-size:10px;color:#b4b7c0}
+  .cal div.has{cursor:pointer}
+  .cal div .thumb{position:absolute;inset:14%;border-radius:50%;overflow:hidden;background:var(--ph)}
+  .cal div .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .cal div.sel{outline:2px solid var(--accent);outline-offset:-2px;z-index:2}
+  .daybox{margin-top:16px;background:var(--soft);border-radius:18px;padding:14px;min-height:120px}
+  .dayrow{display:flex;gap:12px;align-items:flex-start;margin-bottom:12px;cursor:pointer}
+  .dayrow:last-child{margin-bottom:0}
+  .dayrow img{width:64px;height:64px;border-radius:12px;object-fit:cover;flex:none;background:var(--ph)}
+  .dayrow p{margin:0;font-size:12.5px;line-height:1.6;color:#3a3d47}
+  .dayrow .dd{font-size:11px;color:var(--mut);margin-bottom:3px}
+
+  /* ---------- 143 details ---------- */
+  .detail{background:var(--soft);border-radius:22px;padding:18px;margin-top:10px}
+  .detail .pic{width:min(58vw,214px);aspect-ratio:1/1;border-radius:50%;overflow:hidden;margin:0 auto;background:var(--ph)}
+  .detail .pic img{width:100%;height:100%;object-fit:cover;display:block}
+  .detail .date{text-align:center;font-size:14px;color:#5c5f6a;margin:16px 0 0}
+  .block{background:#fff;border-radius:16px;padding:15px;margin-top:16px}
+  .block h3{margin:0 0 10px;font-size:13px;color:var(--mut);font-weight:600}
+  .chips{display:flex;flex-wrap:wrap;gap:7px}
+  .chips span{background:var(--soft);border-radius:99px;padding:6px 12px;font-size:12.5px;color:#3a3d47}
+  .chips span.mood{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .block p{margin:0;font-size:15px;line-height:1.7}
+  .detail-acts{display:flex;gap:10px;margin-top:18px}
+  .detail-acts button{flex:1;background:var(--ph);color:var(--ink);font-size:14px;padding:14px 0;border-radius:14px}
+  .detail-acts button.primary{background:var(--accent);color:#fff;font-weight:600}
+
+  /* ---------- 11 home ---------- */
+  .hello{display:flex;align-items:flex-start;justify-content:space-between;margin-top:18px}
+  .hello .hi{font-size:15px;color:#3a3d47}
+  .hello .nm{font-size:29px;font-weight:700;margin:2px 0 0;line-height:1.2}
+  .hello .nm.unset{font-size:19px;color:var(--mut);font-weight:600}
+  .avatar{width:52px;height:52px;flex:none;border-radius:50%;background:var(--ph);overflow:hidden;
+    border:none;padding:0;cursor:pointer}
+  .avatar img{width:100%;height:100%;object-fit:cover;display:block}
+  .card-big{position:relative;background:var(--soft);border-radius:22px;padding:18px;margin-top:18px;
+    overflow:hidden;isolation:isolate}
+  /* 背景是【你最近那个梦】，压得很淡。没有梦时这一层不存在，卡片还是原来的浅灰 */
+  .card-big .bg{position:absolute;inset:0;z-index:-2;background-size:cover;background-position:center;
+    opacity:.42}
+  /* 文字压在图上会看不清 —— 从底部盖一层白，越往下越实 */
+  .card-big .scrim{position:absolute;inset:0;z-index:-1;
+    background:linear-gradient(to top,#fff 6%,rgba(255,255,255,.86) 46%,rgba(255,255,255,.42) 100%)}
+  .card-big .badge{display:inline-block;background:var(--ph);color:#5c5f6a;font-size:11.5px;
+    border-radius:99px;padding:5px 13px}
+  .card-big h2{margin:14px 0 18px;font-size:25px;font-weight:700;line-height:1.3}
+  .go{background:var(--accent);color:#fff;font-weight:600;font-size:13.5px;padding:11px 20px;border-radius:99px}
+  .duo{display:flex;gap:12px;margin-top:12px}
+  .duo button{flex:1;display:flex;align-items:center;gap:10px;background:var(--soft);border-radius:18px;
+    padding:14px 12px;font-size:12.5px;color:#3a3d47;text-align:left;line-height:1.35}
+  .duo .ic{width:38px;height:38px;flex:none;border-radius:12px;background:var(--ph);
+    display:flex;align-items:center;justify-content:center;font-size:17px}
+  .duo button.off{opacity:.75;cursor:default}
+  .sec-row{display:flex;align-items:baseline;justify-content:space-between;margin:24px 0 10px}
+  .sec-row h3{margin:0;font-size:17px;font-weight:700}
+  .sec-row button{background:none;padding:0;font-size:12.5px;color:var(--mut)}
+  .strip{display:flex;gap:10px;overflow-x:auto;padding-bottom:4px}
+  .strip .it{flex:none;width:88px;cursor:pointer}
+  .strip .it p{margin:0 0 6px;font-size:11px;color:var(--mut);text-align:center}
+  .strip .it .sq{width:88px;height:88px;border-radius:14px;overflow:hidden;background:var(--ph)}
+  .strip .it img{width:100%;height:100%;object-fit:cover;display:block}
+  .growth{display:flex;gap:14px;align-items:center;background:var(--soft);border-radius:22px;
+    padding:18px;margin-top:22px}
+  .growth .l{flex:1;min-width:0}
+  .growth h3{margin:0 0 14px;font-size:16px;font-weight:700}
+  .growth .mini{flex:none;width:118px;display:flex;flex-direction:column;gap:6px}
+  .growth .mini i{display:block;height:11px;border-radius:99px;background:var(--ph)}
+
+  /* ---------- 147 growth report ---------- */
+  .rep-h{font-size:16px;font-weight:700;margin:22px 0 12px}
+  .emo{display:flex;gap:18px;align-items:center}
+  .emo svg{flex:none}
+  .emo .bars{flex:1;min-width:0;display:flex;flex-direction:column;gap:11px}
+  .emo .bars p{margin:0 0 5px;font-size:12.5px;color:#3a3d47}
+  .emo .bars .track{height:13px;border-radius:99px;background:var(--ph);overflow:hidden}
+  .emo .bars .fill{height:100%;border-radius:99px}
+  .emo .bars b{float:right;font-weight:600;color:var(--mut);font-size:11.5px}
+  .themes{display:flex;gap:10px}
+  .theme{flex:1;min-width:0;background:var(--soft);border-radius:16px;padding:14px 10px;text-align:center}
+  .theme b{display:block;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .theme span{font-size:11px;color:var(--mut)}
+  .freq{background:var(--soft);border-radius:18px;padding:16px 14px}
+  .freq .bars{display:flex;align-items:flex-end;gap:8px;height:130px}
+  .freq .bars div{flex:1;background:var(--accent);border-radius:6px 6px 0 0;min-height:3px;opacity:.85}
+  .freq .labs{display:flex;gap:8px;margin-top:8px}
+  .freq .labs span{flex:1;text-align:center;font-size:10px;color:var(--mut)}
+
+  /* ---------- 148 profile ---------- */
+  .me{display:flex;gap:16px;align-items:center;margin-top:16px}
+  .me .avatar{width:96px;height:96px}
+  .me .who{flex:1;min-width:0}
+  .me .who input{display:block;background:none;border:none;outline:none;font:inherit;color:var(--ink);
+    padding:2px 0;width:100%}
+  .me .who .n{font-size:21px;font-weight:700}
+  .me .who .a{font-size:15px;color:#5c5f6a}
+  .me .who input:focus{border-bottom:2px solid var(--accent)}
+  .p-h{font-size:15px;font-weight:700;margin:26px 0 10px}
+  .dev{display:flex;align-items:center;gap:14px;background:var(--soft);border-radius:18px;padding:16px}
+  .dev .box{width:88px;height:56px;border-radius:12px;background:var(--ph);flex:none}
+  .dev .st{flex:1;text-align:right;font-size:15px;line-height:1.5;color:#3a3d47}
+  .lines{margin-top:10px}
+  .line{display:flex;align-items:center;justify-content:space-between;width:100%;background:var(--soft);
+    border-radius:14px;padding:14px 16px;margin-bottom:8px;font-size:14.5px;color:#3a3d47}
+  .line.off{opacity:.5;cursor:default}
+  .line .arr{color:var(--mut);font-size:16px}
+  .sync{width:100%;margin-top:18px;background:var(--ph);color:#5c5f6a;font-size:15px;padding:15px 0;border-radius:99px}
+  .sheet{position:absolute;inset:0;z-index:70;background:rgba(20,20,26,.5);display:none;
+    align-items:flex-end}
+  .sheet.on{display:flex}
+  .sheet .in{width:100%;background:#fff;border-radius:22px 22px 0 0;padding:20px 20px 28px}
+  .sheet h4{margin:0 0 10px;font-size:16px}
+  .sheet code{display:block;background:var(--soft);border-radius:12px;padding:12px;font-size:12.5px;
+    word-break:break-all;margin-bottom:12px}
+
+  /* 图读不出来（文件丢了 / 身份对不上）就让它隐形，露出底下的灰底 ——
+     浏览器那个裂图图标看着像整个应用坏了 */
+  img.imgfail{visibility:hidden}
+  /* 提示条：note() 只写在 13 屏上，别的屏得有地方说话 */
+  .toast{position:absolute;left:16px;right:16px;bottom:100px;z-index:60;background:#2c2e36;color:#fff;
+    border-radius:14px;padding:12px 15px;font-size:13px;line-height:1.6;opacity:0;pointer-events:none;
+    transition:opacity .25s}
+  .toast.on{opacity:.96}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ============ 11 · Home ============ -->
+  <section class="screen on has-tabs" id="s11">
+    <div class="body">
+      <div class="hello">
+        <div>
+          <div class="hi" id="hiWord">Good morning,</div>
+          <p class="nm" id="hiName"></p>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px"><span style="font-size:11.5px;color:var(--mut)">中</span><button class="vswitch" id="langSw" title="中文 / English"><i></i></button><span style="font-size:11.5px;color:var(--mut)">EN</span><button class="avatar" id="avaHome"></button></div>
+      </div>
+      <div class="card-big" id="askCard">
+        <span class="badge" id="todayBadge"></span>
+        <h2 data-a="didDream" data-a-html>Did you<br>dream today?</h2>
+        <button class="go" id="bNewFromHome" data-a="newDreamGo">New Dream →</button>
+      </div>
+      <div class="duo">
+        <!-- 【静态占位】固件不发电量，中继也分不出对方是 ESP 还是网页。
+             这两个字不代表真实状态，别当成真的。 -->
+        <button class="off" title="占位：暂未接真实设备状态"><span class="ic">🔌</span><span data-a="devConn" data-a-html>Device<br>Connected</span></button>
+        <button id="bKalFromHome"><span class="ic">◎</span><span data-a="enterKal" data-a-html>Enter<br>Kaleidoscope</span></button>
+      </div>
+      <div class="sec-row"><h3 data-a="diary">Dream Diary</h3><button id="bSeeAll" data-a="seeAll">See all ›</button></div>
+      <div class="strip" id="homeStrip"></div>
+      <div class="growth">
+        <div class="l"><h3 id="growthTitle">Growth</h3><button class="go" id="bReport" data-a="checkReport">Check report →</button></div>
+        <div class="mini" id="growthMini"></div>
+      </div>
+    </div>
+    <div class="tabs" id="tabs11"></div>
+  </section>
+
+  <!-- ============ 147 · Growth Report ============ -->
+  <section class="screen has-tabs" id="s147">
+    <div class="hdr"><div class="hdr-top"><button class="back" id="b147Back">←</button><div class="slot"></div></div><h1 data-a="reportTitle">Growth Report</h1></div>
+    <div class="body">
+      <p class="rep-h" data-a="emotionData">Emotion Data</p>
+      <div class="emo"><div id="donut"></div><div class="bars" id="emoBars"></div></div>
+      <p class="rep-h" data-a="dreamTheme">An observation</p>
+      <div class="obs" id="obs"></div>
+      <p class="rep-h" data-a="dreamFreq">Dream Frequency</p>
+      <div class="freq"><div class="bars" id="freqBars"></div><div class="labs" id="freqLabs"></div></div>
+    </div>
+    <div class="tabs" id="tabs147"></div>
+  </section>
+
+  <!-- ============ 148 · Profile ============ -->
+  <section class="screen has-tabs" id="s148">
+    <div class="hdr"><div class="hdr-top"><button class="back" id="b148Back">←</button><div class="slot"></div></div><h1 data-a="profileTitle">Profile</h1></div>
+    <div class="body">
+      <div class="me">
+        <button class="avatar" id="avaMe"></button>
+        <div class="who">
+          <input id="pfName" class="n" data-a-ph="namePh" maxlength="24">
+          <input id="pfAge" class="a" data-a-ph="agePh" maxlength="12">
+        </div>
+      </div>
+      <p class="p-h" data-a="device">Device</p>
+      <!-- 【静态占位】同上，不接真实设备 -->
+      <div class="dev"><div class="box"></div><div class="st"><span data-a="charged">80% Charged</span><br><span data-a="connected">Connected</span></div></div>
+      <div class="lines">
+        <button class="line off"><span data-a="devSetting">Device Setting</span> <span class="arr">→</span></button>
+        <button class="line off"><span data-a="wifi">WiFi</span> <span class="arr">→</span></button>
+      </div>
+      <p class="p-h" data-a="settings">Settings</p>
+      <div class="lines">
+        <div class="line"><span data-a="notif">Notifications</span> <button class="vswitch" id="notifSw"><i></i></button></div>
+        <button class="line" id="bLangRow"><span data-a="language">Language</span> <span class="arr" id="langNow">中文 →</span></button>
+        <button class="line" id="bPrivacy"><span data-a="privacy">Privacy</span> <span class="arr">→</span></button>
+      </div>
+      <button class="sync" data-a="sync" title="占位：暂未接真实设备">Sync from Device</button>
+    </div>
+    <div class="tabs" id="tabs148"></div>
+  </section>
+
+  <!-- ============ 152 · Choose a Style ============ -->
+  <section class="screen" id="s152">
+    <div class="hdr"><div class="hdr-top"><button class="back" id="b152Back">←</button><div class="slot"></div></div><h1 data-a="chooseStyle">Choose a Style</h1></div>
+    <div class="body">
+      <p class="lead" id="styleLead">选一种画法 —— 图是你自己画过的这种风格</p>
+      <div class="style-grid" id="styleGrid"></div>
+    </div>
+  </section>
+
+  <!-- ============ 12 · Record the Dream ============ -->
+  <section class="screen has-finish" id="s12">
+    <div class="hdr">
+      <div class="hdr-top"><button class="back" id="b12Back" title="回到选风格">←</button><div class="slot"></div></div>
+      <h1 data-a="recordTitle">Record the Dream</h1>
+    </div>
+    <div class="body">
+      <div class="mic-wrap">
+        <button class="mic-big" id="bMic" title="点一下开始说，再点一下停止">
+          <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+        </button>
+        <p class="mic-cap" id="micCap" data-a="pressTell">Press and Tell</p>
+      </div>
+      <div class="two-acts">
+        <div class="act">
+          <button class="act-sq" id="bType">
+            <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+          </button><span data-a="type">Type</span>
+        </div>
+        <div class="act">
+          <button class="act-sq" id="bSketch">
+            <svg viewBox="0 0 24 24"><path d="M12 19l7-7a2.5 2.5 0 0 0-3.5-3.5l-7 7L7 20z"/><path d="M4 20h4"/></svg>
+          </button><span data-a="draw">Draw</span>
+        </div>
+      </div>
+      <p class="field-label" data-a="textLabel">Text</p>
+      <!-- 输入框只有一个实例，在 12 / 153 / 146 之间【搬家】：
+           复制成几份就要同步文字，而语音是覆盖式写入，漏一次同步用户的梦就没了 -->
+      <div class="slot-dream" id="dreamSlot12">
+        <textarea class="dream" id="dream" data-a-ph="dreamPh"></textarea>
+      </div>
+    </div>
+    <div class="finish-bar"><button id="bFinish12" data-a="finish">Finish</button></div>
+  </section>
+
+  <!-- ============ 153 · Draw the Dream ============ -->
+  <section class="screen has-finish" id="s153">
+    <div class="hdr">
+      <div class="hdr-top">
+        <button class="back" id="b153Back" title="回到 Record the Dream">←</button>
+        <div class="hdr-tools">
+          <button id="bSketchUndo" title="撤一笔">↶</button>
+          <button id="bSketchClear" title="清空重画">✕</button>
+        </div>
+      </div>
+      <h1 data-a="drawTitle">Draw the Dream</h1>
+    </div>
+    <div class="body">
+      <!-- 内部分辨率必须和显示比例一致，否则指针坐标会被拉伸，画出来的线是歪的 -->
+      <canvas id="sketch" width="512" height="512"></canvas>
+      <div id="penBar"></div>
+      <input type="range" id="penW" min="3" max="28" value="8" title="笔宽">
+      <p class="hint" style="margin-top:8px" data-a="penHint" data-a-html></p>
+      <div class="sketch-read" id="sketchRead"></div>
+      <p class="field-label" data-a="textLabel">Text</p>
+      <div class="say-row">
+        <button class="mic-small" id="bMic153" title="点一下开始说，再点一下停止">
+          <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+        </button>
+        <div class="slot-dream" id="dreamSlot153"></div>
+      </div>
+    </div>
+    <div class="finish-bar"><button id="bFinish153" data-a="finish">Finish</button></div>
+  </section>
+
+  <!-- ============ 146 · Continue the Dream ============ -->
+  <section class="screen has-finish" id="s146">
+    <div class="hdr">
+      <div class="hdr-top"><button class="back" id="b146Back">←</button><div class="slot"></div></div>
+      <h1 data-a="contTitle">Continue the Dream</h1>
+    </div>
+    <div class="body">
+      <div class="cont-of" id="contOf"><img id="contImg" alt=""><p id="contText"></p></div>
+      <div class="mic-wrap">
+        <button class="mic-big" id="bMic146" title="点一下开始说，再点一下停止">
+          <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+        </button>
+        <p class="mic-cap" id="micCap146" data-a="pressTell">Press and Tell</p>
+      </div>
+      <div class="two-acts">
+        <div class="act">
+          <button class="act-sq" id="bType146"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg></button><span data-a="type">Type</span>
+        </div>
+        <div class="act">
+          <button class="act-sq" id="bSketch146"><svg viewBox="0 0 24 24"><path d="M12 19l7-7a2.5 2.5 0 0 0-3.5-3.5l-7 7L7 20z"/><path d="M4 20h4"/></svg></button><span data-a="draw">Draw</span>
+        </div>
+      </div>
+      <p class="field-label" data-a="textLabel">Text</p>
+      <div class="slot-dream" id="dreamSlot146"></div>
+    </div>
+    <div class="finish-bar"><button id="bFinish146" data-a="finish">Finish</button></div>
+  </section>
+
+  <!-- ============ 13 · Analyzing ============ -->
+  <section class="screen" id="s13">
+    <div class="hdr"><div class="hdr-top"><div class="slot"></div></div><h1 data-a="analyzing">Analyzing the Dream…</h1></div>
+    <div class="body">
+      <div class="wait-circle" id="waitCircle">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg>
+      </div>
+      <!-- 等的时候是灰条；分析回来后换成【真的关键词】（情绪档/地点/意象/词表），停一拍再走 -->
+      <div class="said" id="saidBox"></div>
+      <div class="skel-tags" id="waitTags"><i></i><i></i><i></i><i></i></div>
+      <p class="wait-note" id="waitNote"></p>
+      <!-- 平时一颗按钮都没有。只有两种情况破例：判成噩梦时问一句，出错时给条活路 -->
+      <div class="wait-act" id="waitAct"></div>
+    </div>
+  </section>
+
+  <!-- ============ 14 · Edit Your Dream ============ -->
+  <section class="screen has-finish" id="s14">
+    <div class="hdr"><div class="hdr-top"><button class="back" id="b14Back">←</button><div class="slot"></div></div><h1 data-a="editTitle">Edit Your Dream</h1></div>
+    <div class="body">
+      <div class="pic-fit">
+        <div class="canvas-wrap" id="editWrap">
+          <img id="editImg" alt="这个梦的图">
+          <canvas id="overlay" width="512" height="512"></canvas>
+        </div>
+      </div>
+      <div class="echo" id="echo" style="display:none"></div>
+      <div class="two-acts">
+        <div class="act">
+          <button class="act-sq" id="bRegen" title="按你写的改；什么都不写就相当于摇一摇">
+            <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+          </button><span data-a="regen">Regenerate</span>
+        </div>
+        <div class="act">
+          <button class="act-sq" id="bDrawOn" title="直接在图上画几笔改构图">
+            <svg viewBox="0 0 24 24"><path d="M12 19l7-7a2.5 2.5 0 0 0-3.5-3.5l-7 7L7 20z"/><path d="M4 20h4"/></svg>
+          </button><span data-a="draw">Draw</span>
+        </div>
+      </div>
+      <p class="prompt-label" data-a="editPrompt">Edit Prompt</p>
+      <div class="prompt-row">
+        <button class="mic-inline" id="bMic14" title="说出想改什么">
+          <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+        </button>
+        <input id="editPrompt" data-a-ph="editPh">
+      </div>
+    </div>
+    <div class="finish-bar"><button id="bEnterKal" data-a="enterKalBtn">Enter Kaleidoscope</button></div>
+  </section>
+
+  <!-- ============ 15 · DreamScope ============ -->
+  <section class="screen has-finish" id="s15">
+    <div class="hdr"><div class="hdr-top"><button class="back" id="b15Back">←</button><div class="slot"></div></div><h1 data-a="scopeTitle">DreamScope</h1></div>
+    <div class="body">
+      <canvas id="gl"></canvas>
+      <p class="cap" data-a="rotate">Rotate Your Kaleidoscope</p>
+    </div>
+    <div class="finish-bar"><button id="bFinish15" data-a="finish">Finish</button></div>
+  </section>
+
+  <!-- ============ 150 · Lets Make it Better ============ -->
+  <section class="screen" id="s150">
+    <div class="hdr"><div class="hdr-top"><div class="slot"></div></div><h1 data-a="betterTitle">Lets Make it Better</h1></div>
+    <div class="body"><div class="bubbles" id="bubbles"></div></div>
+    <div class="answer-bar">
+      <button class="mic-small" id="bMic150" title="说出你的回应">
+        <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>
+      </button>
+      <input id="answerIn" data-a-ph="sayPh">
+    </div>
+  </section>
+
+  <!-- ============ 151 · Nightmare Reframe ============ -->
+  <section class="screen has-finish" id="s151">
+    <div class="hdr"><div class="hdr-top"><div class="slot"></div></div><h1 data-a="reframeTitle">Nightmare Reframe</h1></div>
+    <div class="body">
+      <div class="morph" id="morph"><img id="mpBase" alt=""><img id="mpTop" alt=""></div>
+      <div class="story"><h3 data-a="newStory">new story</h3><p id="newStory"></p></div>
+    </div>
+    <div class="finish-bar"><button id="bFinish151" data-a="finish">Finish</button></div>
+  </section>
+
+  <!-- ============ 16 · Dream Diary（网格）============ -->
+  <section class="screen has-tabs" id="s16">
+    <div class="hdr">
+      <div class="hdr-top"><button class="back" id="b16Back">←</button>
+        <button class="vswitch" id="vs16" title="切换成日历"><i></i></button></div>
+      <h1 data-a="diary">Dream Diary</h1>
+    </div>
+    <div class="body">
+      <div class="filters" id="filters"></div>
+      <div class="cards" id="cards"></div>
+      <p class="empty-note" id="emptyNote" style="display:none"></p>
+    </div>
+    <div class="tabs" id="tabs16"></div>
+  </section>
+
+  <!-- ============ 17 · Dream Diary（日历）============ -->
+  <section class="screen has-tabs" id="s17">
+    <div class="hdr">
+      <div class="hdr-top"><button class="back" id="b17Back">←</button>
+        <button class="vswitch on" id="vs17" title="切换成网格"><i></i></button></div>
+      <h1 data-a="diary">Dream Diary</h1>
+    </div>
+    <div class="body">
+      <div class="month"><button id="mPrev">‹</button><b id="mLabel"></b><button id="mNext">›</button></div>
+      <div class="cal" id="cal"></div>
+      <div class="daybox" id="dayBox"></div>
+    </div>
+    <div class="tabs" id="tabs17"></div>
+  </section>
+
+  <!-- ============ 149 · 系列页 ============ -->
+  <section class="screen has-tabs" id="s149">
+    <div class="hdr"><div class="hdr-top"><button class="back" id="b149Back">←</button><div class="slot"></div></div>
+      <h1 id="serTitle">Series</h1></div>
+    <div class="body"><div class="ser-strip" id="serStrip"></div></div>
+    <div class="tabs" id="tabs149"></div>
+  </section>
+
+  <!-- ============ 143 · Dream Details ============ -->
+  <section class="screen has-tabs" id="s143">
+    <div class="hdr"><div class="hdr-top"><button class="back" id="b143Back">←</button><div class="slot"></div></div><h1 data-a="detailTitle">Dream Details</h1></div>
+    <div class="body">
+      <div class="detail">
+        <div class="pic"><img id="dtImg" alt=""></div>
+        <p class="date" id="dtDate"></p>
+        <div class="block"><h3 data-a="desc">Dream Description</h3><p id="dtText"></p></div>
+        <div class="detail-acts">
+          <button class="primary" id="dtEnter" data-a="enter">Enter</button>
+          <button id="dtContinue" data-a="cont">Continue</button>
+          <button id="dtDelete" style="flex:0 0 62px" data-a="del">Delete</button>
+        </div>
+      </div>
+    </div>
+    <div class="tabs" id="tabs143"></div>
+  </section>
+
+  <!-- Privacy：身份串终于在 app 里有入口了。它是这些梦【唯一的钥匙】 -->
+  <div class="sheet" id="sheet"><div class="in" id="sheetIn"></div></div>
+  <input type="file" id="avaFile" accept="image/*" style="display:none">
+  <div class="toast" id="toast"></div>
+</div>
+
+<script src="i18n.js"></script>
+<script src="kaleido.js"></script>
+<script>
+// ============================================================
+//  身份：必须在任何 fetch 之前装好。与 kaleidoscope.html 同一个 key，两边共享画廊
+// ============================================================
+const GUEST_KEY='ds_guest';
+let guestId=localStorage.getItem(GUEST_KEY);
+if(!/^guest_[A-Za-z0-9_-]{6,64}$/.test(guestId||'')){
+  guestId='guest_'+Date.now().toString(36)+Math.random().toString(36).slice(2,12);
+  localStorage.setItem(GUEST_KEY,guestId);
+}
+// <img src="/image/xxx"> 由浏览器直接发出，带不上自定义 header —— 身份必须同时写 cookie
+document.cookie='ds_guest='+encodeURIComponent(guestId)+'; path=/; max-age=31536000; SameSite=Lax';
+const _fetch=window.fetch.bind(window);
+window.fetch=(url,init={})=>{
+  const same = typeof url==='string' && (url.startsWith('/')||url.startsWith(location.origin));
+  if(!same) return _fetch(url,init);
+  const h=new Headers(init.headers||{}); h.set('X-Guest-Id',guestId);
+  return _fetch(url,{...init,headers:h});
+};
+
+
+// ============================================================
+//  app 自己的词表。【不写进 i18n.js】—— 那个文件和 kaleidoscope.html 共用，
+//  往里加键虽然无害，但两边的界面文案本来就不一样，混在一起以后一定会漂。
+//  切语言时【整页每个字】都要跟着变，包括屏幕标题。
+// ============================================================
+const A={
+  home:['首页','Home'], newDream:['新的梦','New Dream'], profile:['我','Profile'],
+  hiM:['早上好，','Good morning,'], hiA:['下午好，','Good afternoon,'], hiE:['晚上好，','Good evening,'],
+  namePrompt:['点右边加个头像和名字','Tap right to add a photo and name'],
+  didDream:['今天<br>做梦了吗？','Did you<br>dream today?'],
+  newDreamGo:['说一个梦 →','New Dream →'],
+  devConn:['设备<br>已连接','Device<br>Connected'], enterKal:['进入<br>万花筒','Enter<br>Kaleidoscope'],
+  diary:['梦境日记','Dream Diary'], seeAll:['全部 ›','See all ›'],
+  noDream:['还没有梦。点上面说一个。','No dreams yet. Tell one above.'],
+  growth:['的成长','’s Growth'], checkReport:['看报告 →','Check report →'],
+  chooseStyle:['选一种画法','Choose a Style'],
+  styleLead:['图是你自己画过的这种风格','These are your own dreams in each style'],
+  styleLeadEmpty:['你还没有作品，画过之后这里会换成你自己的图。','No work yet — your own images will appear here.'],
+  sGeo:['几何拼贴','Geometric'], sDoodle:['手绘涂鸦','Doodle'], sSoft:['柔焦梦雾','Soft focus'],
+  sRandom:['随机','Random'], toExplore:['未解锁','to be explored'],
+  recordTitle:['说出你的梦','Record the Dream'],
+  pressTell:['按住说给它听','Press and Tell'], listening:['听着呢…','Listening…'],
+  type:['打字','Type'], draw:['画画','Draw'], textLabel:['文字','Text'], finish:['完成','Finish'],
+  dreamPh:['描述你的梦…例如：黄昏的海边，一只猫坐在旧木船上看星星',
+           'Describe your dream… e.g. a cat on an old boat at dusk, watching the stars'],
+  drawTitle:['画出这个梦','Draw the Dream'],
+  penHint:['用<b>墨黑</b>画只说构图，颜色仍归系统；换<b>彩笔</b>，这几个颜色就成为画面主色调。',
+           'Draw in <b>black</b> for layout only; pick a <b>colour</b> and it becomes the image’s palette.'],
+  contTitle:['接着做这个梦','Continue the Dream'],
+  analyzing:['正在读这个梦…','Analyzing the Dream…'],
+  genWait:['正在生成底图…（约 60 秒）','Painting your dream… (about 60s)'],
+  genWaitSk:['正在读你的草图、生成底图…（约 60 秒）','Reading your sketch and painting… (about 60s)'],
+  reviseWait:['正在按你说的改…（约 30 秒）','Revising as you asked… (about 30s)'],
+  shakeWait:['摇了一下，这个梦正在重新落定…（约 30 秒）','Shaken — the dream is settling again… (about 30s)'],
+  contWait:['正在延续这个梦…（约 30 秒）','Continuing this dream… (about 30s)'],
+  resolveWait:['正在把梦引向你说的结局…（约 30 秒）','Taking the dream toward your ending… (about 30s)'],
+  readThese:['读到了这些 —— 正在展开','Here’s what it read — opening now'],
+  errPrefix:['出错了：','Something went wrong: '],
+  retry:['再试一次','Try again'], backEdit:['回去改梦','Back to the dream'],
+  noChat:['先不聊，看看这张图','Not now — just show me the image'],
+  editTitle:['改这个梦','Edit Your Dream'],
+  regen:['重新生成','Regenerate'], editPrompt:['想改什么','Edit Prompt'],
+  editPh:['想改什么？不写就直接重摇一次','What to change? Leave empty to just re-roll'],
+  enterKalBtn:['进入万花筒','Enter Kaleidoscope'],
+  scopeTitle:['万花筒','DreamScope'], rotate:['左右拖动可旋转','Rotate Your Kaleidoscope'],
+  betterTitle:['一起把它变好','Lets Make it Better'], sayPh:['说点什么…','Say something…'],
+  reframeTitle:['噩梦重写','Nightmare Reframe'],
+  newStory:['新的故事','new story'],
+  noEnding:['（这次的结局没有留下原话）','(no words were kept for this ending)'],
+  fAll:['全部','All'], fNight:['噩梦','Nightmare'], fResolved:['有解法','Reframed'],
+  seriesN:['一条线上的 %s 个梦','%s dreams in one thread'],
+  obsPlay:['🔊 念给我听','🔊 Read it to me'], obsNone:['再多记几个梦，这里会出现一段观察。',
+    'Keep a few more dreams and an observation will appear here.'],
+  emptyFilter:['这一档还没有梦。','Nothing in this group yet.'],
+  emptyAll:['还没有收藏过梦。\n点下面的 + 说一个。','No dreams kept yet.\nTap + below to tell one.'],
+  pickDay:['点一个有图的日子，这里显示那天的梦。','Tap a day with an image to see that dream.'],
+  detailTitle:['这个梦','Dream Details'],
+  tags:['标签','Tags'], desc:['梦的原文','Dream Description'],
+  enter:['进入','Enter'], cont:['继续','Continue'], del:['删除','Delete'],
+  noText:['（没有留下原文）','(no words were kept)'],
+  delConfirm:['删除这个梦？图片文件也会一起删掉，不可恢复。',
+              'Delete this dream? The image file goes too — this cannot be undone.'],
+  delFail:['删除失败：','Delete failed: '],
+  reportTitle:['成长报告','Growth Report'],
+  emotionData:['情绪分布','Emotion Data'],
+  sweetDream:['好梦','Sweet Dream'], regularDream:['一般的梦','Regular Dream'], nightmare:['噩梦','Nightmare'],
+  dreamTheme:['一段观察','An observation'], appeared:['出现 %s 次','%s times'],
+  noMotif:['还没有反复出现的意象','Nothing has recurred yet'],
+  dreamFreq:['记梦频率','Dream Frequency'], mon:['月',''],
+  profileTitle:['我','Profile'], namePh:['你的名字','Your name'], agePh:['年龄','Age'],
+  device:['设备','Device'], charged:['80% 电量','80% Charged'], connected:['已连接','Connected'],
+  devSetting:['设备设置','Device Setting'], wifi:['WiFi','WiFi'],
+  settings:['设置','Settings'], notif:['通知','Notifications'], language:['语言','Language'],
+  privacy:['隐私','Privacy'], sync:['从设备同步','Sync from Device'],
+  idTitle:['你的身份串','Your ID string'],
+  idWarn:['这些梦存在这台设备上，认领它们的只有下面这串字。<b>清除浏览器数据、或者换一台设备，没有它就再也找不回来。</b>',
+          'These dreams live on this device. This string is the only key to them. <b>Clear your browser or switch devices without it and they are gone for good.</b>'],
+  copy:['复制','Copy'], copied:['已复制 ✓','Copied ✓'], openFull:['打开完整档案','Open full profile'], close:['关闭','Close'],
+  noBase:['还没有收藏过梦 —— 先说一个','No dreams kept yet — tell one first'],
+  micNo:['这个浏览器不支持语音识别，请用 Chrome —— 也可以直接打字',
+         'This browser has no speech recognition. Use Chrome, or just type.'],
+  notifOff:['（占位）通知还没有接任何东西','(placeholder) notifications are not wired to anything yet'],
+  nmMust:['这个梦有点吓人 —— 已经把它如实画下来了。要不要一起把它带向一个好结局？',
+          'This one is frightening — it has been drawn as it is. Shall we take it somewhere better together?'],
+};
+function t(k,...a){
+  const e=A[k]; if(!e) return k;
+  let v=e[LANG==='en'?1:0] ?? e[0];
+  for(const x of a) v=v.replace('%s',x);
+  return v;
+}
+// 把所有带 data-a 的静态节点刷一遍（html 的用 innerHTML，其余用 textContent）
+function paintLang(){
+  document.querySelectorAll('[data-a]').forEach(el=>{
+    const v=t(el.dataset.a);
+    if(el.dataset.aHtml!==undefined) el.innerHTML=v; else el.textContent=v;
+  });
+  document.querySelectorAll('[data-a-ph]').forEach(el=>{ el.placeholder=t(el.dataset.aPh); });
+  // 动态渲染的几屏要整块重画
+  renderHome(); renderStyleCards(); renderCards(); renderCalendar();
+  if(screenNow==='s147') renderGrowth();
+  if(screenNow==='s148') renderProfile();
+  if(detailOf && screenNow==='s143') openDetail(detailOf.id);   // 只在详情页时重画，别跳屏
+  $('langSw').classList.toggle('on', LANG==='en');
+}
+
+// ============================================================
+//  状态
+// ============================================================
+const SCREENS=['s11','s152','s12','s153','s146','s13','s14','s15','s150','s151','s16','s17','s143','s147','s148','s149'];
+let screenNow='s11';
+let diary=[];                      // /gallery + /reflect 合并后的画廊数据
+let profileTop=[];                 // profile.top_motifs：[{text,count,last_at}]
+let lastBaseImageURL=null, pendingApproveImg=null;
+let currentStyle=null, currentScene='', reviseCount=0;
+let currentSeries=null, currentDreamId=null;
+let originalDream='', reviseHistory=[], currentLayout='';
+let currentEcho='', currentSeed=null;
+let currentEntities=[], currentLang='zh', currentSetting='', currentIntensity=null;
+let currentTags=[], currentValence=null;
+let nmTurnsUsed=0, nmImgRound=0, nmSeenImg=null, nmImageNote='';
+let nmPendingText=null, nmDreamId=null, nmFullImg=null;
+let nmMode=false, nmHistory=[], nmRounds=0, nmDream='';
+let continuingFrom=null;           // 146 正在接着哪一个梦
+let afterImage='edit';             // 图到了以后去哪：'edit' → 14 ｜ 'reframe' → 151
+const newSeriesId=()=>'s'+Date.now()+Math.floor(Math.random()*1000);
+const dreamEl=document.getElementById('dream');
+const $=id=>document.getElementById(id);
+
+function go(id){
+  screenNow=id;
+  for(const s of SCREENS) $(s).classList.toggle('on', s===id);
+  if(id==='s12') mountDream('dreamSlot12');
+  else if(id==='s153') mountDream('dreamSlot153');
+  else if(id==='s146') mountDream('dreamSlot146');
+  const b=document.querySelector('#'+id+' .body'); if(b) b.scrollTop=0;
+  if(id==='s15') stageK.resize();          // 画布尺寸只有可见时才量得准
+  if(id==='s11') renderHome();
+  if(id==='s147') renderGrowth();
+  if(id==='s148') renderProfile();
+}
+
+// ============================================================
+//  本地档案：名字 / 年龄 / 头像。【纯前端，只存在这台设备】
+//  项目没有账号系统 —— 这些字段不入库，也不跟着身份串走。
+// ============================================================
+const PF_KEY='ds_profile';
+let pf={name:'',age:'',avatar:''};
+try{ pf={...pf, ...(JSON.parse(localStorage.getItem(PF_KEY)||'{}'))}; }catch(_){}
+function savePf(){ try{ localStorage.setItem(PF_KEY,JSON.stringify(pf)); }catch(_){} }
+function paintAvatars(){
+  for(const id of ['avaHome','avaMe']){
+    const el=$(id); if(!el) continue;
+    el.innerHTML = pf.avatar ? '<img src="'+pf.avatar+'" alt="">' : '';
+  }
+}
+// 头像存 localStorage，所以必须先缩小 —— 原图几 MB 会直接把配额撑爆
+$('avaFile').addEventListener('change',async e=>{
+  const f=e.target.files&&e.target.files[0]; if(!f) return;
+  const fr=new FileReader();
+  fr.onload=async()=>{ pf.avatar=await downscale(fr.result,256); savePf(); paintAvatars(); };
+  fr.readAsDataURL(f);
+  e.target.value='';
+});
+for(const id of ['avaHome','avaMe']) $(id).addEventListener('click',()=>$('avaFile').click());
+// appendChild 是移动不是拷贝：value、光标、监听器全都跟着走
+function mountDream(slotId){
+  const slot=$(slotId);
+  if(slot && dreamEl.parentNode!==slot) slot.appendChild(dreamEl);
+}
+
+// ============================================================
+//  画风：只在 152 选。存的 key 与 kaleidoscope.html 相同
+// ============================================================
+const STYLE_LS='ds_style';
+let chosenStyle=localStorage.getItem(STYLE_LS)||'';
+const STYLE_DEFS=[
+  {key:'geometric', k:'sGeo', glyph:'◈'},
+  {key:'doodle',    k:'sDoodle', glyph:'✎'},
+  {key:'softfocus', k:'sSoft', glyph:'◍'},
+];
+const STYLE_NAME={geometric:'几何拼贴', doodle:'手绘涂鸦', softfocus:'柔焦梦雾'};
+const STYLE_CELLS=8;
+// 代表图 = 画廊里【这种风格最近收藏的那一张】；没有就占位灰，按钮照样能点
+function repImageFor(key){ const g=diary.find(x=>x.style===key && x.img); return g?g.img:''; }
+function renderStyleCards(){
+  const grid=$('styleGrid'); let shown=0;
+  const cells=STYLE_DEFS.map(s=>{
+    const src=repImageFor(s.key); if(src) shown++;
+    const nm=t(s.k);
+    const inner = src ? '<img src="'+src+'" alt="'+nm+'" loading="lazy">'
+                      : '<span class="glyph">'+s.glyph+'</span>';
+    return '<button class="style-cell" data-style="'+s.key+'">'+inner+'<span class="tag">'+nm+'</span></button>';
+  });
+  // 随机：一个符号，不用图 —— 它本来就没有"长什么样"
+  cells.push('<button class="style-cell dice" data-style=""><span class="glyph">🎲</span><span class="tag">'+t('sRandom')+'</span></button>');
+  for(let i=cells.length;i<STYLE_CELLS;i++) cells.push('<div class="style-cell empty"><i>'+t('toExplore')+'</i></div>');
+  grid.innerHTML=cells.join('');
+  $('styleLead').textContent = shown ? t('styleLead') : t('styleLeadEmpty');
+  grid.querySelectorAll('.style-cell[data-style]').forEach(b=>b.addEventListener('click',()=>{
+    chosenStyle=b.dataset.style; localStorage.setItem(STYLE_LS,chosenStyle);
+    go('s12');
+  }));
+}
+
+// ============================================================
+//  万花筒舞台（复用 kaleido.js，一个字没改）—— 只有 15 屏用它
+// ============================================================
+let filterMode=0;                            // kaleido.js 的 draw() 会读它
+const cv=$('gl');
+const stageK=makeStage(cv);
+const BLANK_TEX=(()=>{const c=document.createElement('canvas');c.width=c.height=4;return c;})();
+let twist=0, twistTarget=0, drag=null;
+cv.addEventListener('pointerdown',e=>{ drag={x:e.clientX,t:twist}; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove',e=>{ if(drag){ twistTarget=drag.t+(e.clientX-drag.x)*0.01; shareRot(); } });
+cv.addEventListener('pointerup',()=>drag=null);
+cv.addEventListener('pointercancel',()=>drag=null);
+let last=performance.now();
+function frame(now){
+  const dt=(now-last)/1000; last=now;
+  shakeStep(dt);                             // 摇动包络衰减：它是反馈，不是装饰
+  twist += (twistTarget-twist)*0.15;
+  stageK.draw(twist,now,1.0);
+  requestAnimationFrame(frame);
+}
+stageK.resize(); stageK.setImage(BLANK_TEX); requestAnimationFrame(frame);
+
+// ============================================================
+//  仪表（字段与 kaleidoscope.html 一致，服务端白名单不变）
+// ============================================================
+let lat=null;
+const newSid=()=>'s'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+function latStart(kind){ lat={sid:newSid(),kind,t0:performance.now(),seg:{}}; return lat.sid; }
+function latMark(n,from){ if(lat) lat.seg[n]=Math.round(performance.now()-(from??lat.t0)); }
+function latSet(n,v){ if(lat&&Number.isFinite(v)) lat.seg[n]=Math.round(v); }
+function latFromResourceTiming(path){
+  try{
+    const e=performance.getEntriesByType('resource').filter(x=>x.name.includes(path)).pop();
+    if(!e) return;
+    latSet('t_upload_server', e.responseStart-e.requestStart);
+    latSet('t_body_download', e.responseEnd-e.responseStart);
+    latSet('b_wire', e.transferSize||e.encodedBodySize||0);
+  }catch(_){}
+}
+function latEnd(extra={}){
+  if(!lat) return null;
+  const numeric={}; for(const [k,v] of Object.entries(lat.seg)) if(/^[tb]_/.test(k)&&Number.isFinite(v)) numeric[k]=v;
+  try{ fetch('/metrics',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({sid:lat.sid, lat_kind:lat.kind, lat:numeric, style:currentStyle||'', outcome:'latency', seconds:0})}); }catch(_){}
+  const d=lat; lat=null; return d.seg;
+}
+// 只记数字与枚举（轮数/次数/时长/结局），绝不记梦境文字本身
+let journey=null;
+function closeJourney(outcome){
+  if(!journey) return;
+  const j={...journey, outcome, seconds:Math.round((Date.now()-journey.t0)/1000)}; journey=null;
+  try{ fetch('/metrics',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(j)}); }catch(_){}
+}
+function downscale(dataURL,size){
+  return new Promise(res=>{
+    const im=new Image();
+    im.onload=()=>{
+      const c=document.createElement('canvas'); c.width=c.height=size;
+      const x=c.getContext('2d'); const s=Math.min(im.width,im.height);
+      x.drawImage(im,(im.width-s)/2,(im.height-s)/2,s,s,0,0,size,size);
+      res(c.toDataURL('image/jpeg',0.85));
+    };
+    im.onerror=()=>res(dataURL);
+    im.src=dataURL;
+  });
+}
+function memoryDigest(){
+  try{ return diary.slice(0,40).map(g=>({dream:(g.dream||'').slice(0,60), tags:(g.tags||[]).slice(),
+    date:fmtDate(g.t), setting:g.setting||'', entities:(g.entities||[])})); }catch(_){ return []; }
+}
+
+// ============================================================
+//  语音输出（TTS）：先走 /tts，失败退回浏览器自带
+//  ⚠️ 麦克风互锁：开始录音立刻掐掉语音；正在录音时不说话
+// ============================================================
+const TTS_KEY='ds_tts';
+let ttsOn=localStorage.getItem(TTS_KEY)!=='0';
+let ttsVoices=[], ttsAudio=null, ttsQueue=[], ttsSpeaking=false;
+const VOICE_PREF={zh:['Tingting','Shelley','Sandy','Meijia'], en:['Samantha','Karen','Daniel']};
+function loadVoices(){ ttsVoices=speechSynthesis.getVoices()||[]; }
+try{ loadVoices(); speechSynthesis.onvoiceschanged=loadVoices; }catch(_){}
+function pickVoice(lang){
+  const want=(lang==='en')?'en':'zh';
+  const enh=ttsVoices.find(v=>v.lang.toLowerCase().startsWith(want)&&/enhanced|premium|增强|高级/i.test(v.name));
+  if(enh) return enh;
+  for(const n of VOICE_PREF[want]){ const v=ttsVoices.find(v=>v.name===n||v.name.startsWith(n+' ')); if(v) return v; }
+  return ttsVoices.find(v=>v.lang.toLowerCase().startsWith(want))||null;
+}
+function shutUp(){
+  ttsQueue=[];
+  if(ttsAudio){ try{ ttsAudio.pause(); ttsAudio.src=''; }catch(_){} ttsAudio=null; }
+  try{ speechSynthesis.cancel(); }catch(_){}
+  ttsSpeaking=false;
+}
+function splitSentences(t){
+  return String(t).replace(/[🌙🗣✨💫💥〰️🔮✓✦]/g,'')
+    .split(/(?<=[。！？!?；;…])|(?<=[，,](?=.{6,}))/).map(s=>s.trim()).filter(Boolean);
+}
+function speakNextLocal(){
+  if(!ttsQueue.length){ ttsSpeaking=false; return; }
+  if(recording){ ttsQueue=[]; ttsSpeaking=false; return; }
+  const {text,lang,i,n}=ttsQueue.shift();
+  const u=new SpeechSynthesisUtterance(text);
+  const v=pickVoice(lang);
+  if(v){ u.voice=v; u.lang=v.lang; } else u.lang=(lang==='en')?'en-US':'zh-CN';
+  const isLast=(i===n-1);
+  u.rate=0.90+(isLast?-0.04:0)+(Math.random()*0.05-0.025);
+  u.pitch=1.00+(isLast?-0.06:0)+(Math.random()*0.06-0.03);
+  u.onend=()=>setTimeout(speakNextLocal,isLast?0:170);
+  u.onerror=()=>setTimeout(speakNextLocal,120);
+  try{ speechSynthesis.speak(u); }catch(_){ speakNextLocal(); }
+}
+function speakLocal(text,lang){
+  const parts=splitSentences(String(text).slice(0,400));
+  if(!parts.length) return;
+  ttsQueue=parts.map((t,i)=>({text:t,lang,i,n:parts.length}));
+  ttsSpeaking=true; speakNextLocal();
+}
+// 音色按【念的是什么】挑，不按界面语言挑
+function langOfText(s){ return /[一-鿿㐀-䶿]/.test(String(s))?'zh':'en'; }
+function speak(text,lang){
+  if(!ttsOn||!text||typeof speechSynthesis==='undefined') return;
+  if(recording) return;                       // 用户正在说话，不要插嘴
+  shutUp();
+  const L=lang||langOfText(text)||currentLang||'zh';
+  const clean=String(text).replace(/[🌙🗣✨💫💥〰️🔮✓✦]/g,'').trim().slice(0,400);
+  if(!clean) return;
+  ttsSpeaking=true;
+  const a=new Audio('/tts?lang='+L+'&text='+encodeURIComponent(clean));
+  ttsAudio=a;
+  a.onended=()=>{ if(ttsAudio===a){ ttsAudio=null; ttsSpeaking=false; } };
+  a.onerror=()=>{ if(ttsAudio!==a) return;
+    ttsAudio=null; console.warn('神经语音不可用，退回浏览器 TTS'); speakLocal(clean,L); };
+  a.play().catch(()=>{ if(ttsAudio===a){ ttsAudio=null; speakLocal(clean,L); } });
+}
+
+// ============================================================
+//  草图（153）
+// ============================================================
+const sketchEl=$('sketch'), sctx=sketchEl.getContext('2d');
+const SK_BG='#e9e7df';
+let sketchInked=false, sketching=false, sketchDirty=false;
+let strokes=[], curStroke=null, penHex='#15171f', penWidth=8;
+function sketchJSON(){ return {w:sketchEl.width,h:sketchEl.height,bg:SK_BG,strokes}; }
+function clearSketch(){
+  sctx.fillStyle=SK_BG; sctx.fillRect(0,0,sketchEl.width,sketchEl.height);
+  sketchInked=false; sketchDirty=false; $('sketchRead').textContent=''; strokes=[]; curStroke=null;
+}
+function redrawSketch(){
+  sctx.fillStyle=SK_BG; sctx.fillRect(0,0,sketchEl.width,sketchEl.height);
+  for(const s of strokes){
+    sctx.strokeStyle=s.c; sctx.lineWidth=s.w; sctx.beginPath();
+    s.p.forEach(([x,y],i)=> i? sctx.lineTo(x,y) : sctx.moveTo(x,y));
+    if(s.p.length===1) sctx.lineTo(s.p[0][0],s.p[0][1]);
+    sctx.stroke();
+  }
+  sctx.strokeStyle=penHex; sctx.lineWidth=penWidth;
+  sketchInked=strokes.length>0;
+}
+sctx.lineCap='round'; sctx.lineJoin='round'; sctx.lineWidth=penWidth; sctx.strokeStyle=penHex;
+clearSketch();
+// 画笔从 /pens 取，前端不复制 hex —— 复制就会漂移，漂移后服务端认不出那个颜色
+let PENS=[{hex:'#15171f',name:'',label:'墨黑'},{hex:'#e9e7df',name:'',label:'橡皮'}];
+function renderPens(){
+  const bar=$('penBar'); bar.innerHTML='';
+  for(const p of PENS){
+    const b=document.createElement('button');
+    b.className='pen';
+    const isEraser=p.hex.toLowerCase()===SK_BG;
+    b.title=p.label+(p.name?'（'+p.name+'）':'（不表达颜色意见）');
+    b.style.cssText='width:34px;height:34px;padding:0;border-radius:50%;background:'+p.hex+';'+
+      'border:2px solid '+(p.hex.toLowerCase()===penHex?'#6d5ae0':'rgba(0,0,0,.14)')+';'+
+      (isEraser?'box-shadow:inset 0 0 0 1px #ccc;':'');
+    b.onclick=()=>{ penHex=p.hex.toLowerCase(); sctx.strokeStyle=penHex; renderPens(); };
+    bar.appendChild(b);
+  }
+}
+renderPens();
+fetch('/pens').then(r=>r.json()).then(d=>{ if(d&&Array.isArray(d.pens)&&d.pens.length){ PENS=d.pens; renderPens(); } }).catch(()=>{});
+$('penW').oninput=e=>{ penWidth=Number(e.target.value); sctx.lineWidth=penWidth; };
+function xyOn(canvas,e){
+  const r=canvas.getBoundingClientRect();
+  return [Math.round((e.clientX-r.left)*canvas.width/r.width),
+          Math.round((e.clientY-r.top)*canvas.height/r.height)];
+}
+sketchEl.addEventListener('pointerdown',e=>{
+  sketching=true; sketchEl.setPointerCapture(e.pointerId);
+  const [x,y]=xyOn(sketchEl,e);
+  curStroke={c:penHex,w:penWidth,p:[[x,y]]}; strokes.push(curStroke);
+  sctx.strokeStyle=penHex; sctx.lineWidth=penWidth;
+  sctx.beginPath(); sctx.moveTo(x,y); sctx.lineTo(x,y); sctx.stroke();
+  sketchInked=true; sketchDirty=true;
+});
+sketchEl.addEventListener('pointermove',e=>{
+  if(!sketching||!curStroke) return;
+  const [x,y]=xyOn(sketchEl,e);
+  const l=curStroke.p[curStroke.p.length-1];
+  if(Math.hypot(x-l[0],y-l[1])<2) return;    // 抽稀
+  curStroke.p.push([x,y]); sctx.lineTo(x,y); sctx.stroke();
+});
+sketchEl.addEventListener('pointerup',()=>{ sketching=false; curStroke=null; });
+sketchEl.addEventListener('pointercancel',()=>{ sketching=false; curStroke=null; });
+$('bSketchClear').addEventListener('click',clearSketch);
+$('bSketchUndo').addEventListener('click',()=>{ if(!strokes.length) return; strokes.pop(); redrawSketch(); sketchDirty=true; });
+
+// ============================================================
+//  14 屏：直接在图上画
+//  【送给后端的只有笔画本身】把"图+涂鸦"的合成图送过去，describeSketch 会把
+//  画的内容也当成构图读，读出来是乱的。图上那层只给用户看。
+// ============================================================
+const ov=$('overlay'), octx=ov.getContext('2d');
+let ovStrokes=[], ovCur=null, ovDrawing=false;
+function clearOverlay(){ octx.clearRect(0,0,ov.width,ov.height); ovStrokes=[]; ovCur=null; }
+ov.addEventListener('pointerdown',e=>{
+  ovDrawing=true; ov.setPointerCapture(e.pointerId);
+  const [x,y]=xyOn(ov,e);
+  ovCur={c:'#15171f',w:7,p:[[x,y]]}; ovStrokes.push(ovCur);
+  octx.strokeStyle='#15171f'; octx.lineWidth=7; octx.lineCap='round'; octx.lineJoin='round';
+  octx.beginPath(); octx.moveTo(x,y); octx.lineTo(x,y); octx.stroke();
+});
+ov.addEventListener('pointermove',e=>{
+  if(!ovDrawing||!ovCur) return;
+  const [x,y]=xyOn(ov,e);
+  const l=ovCur.p[ovCur.p.length-1];
+  if(Math.hypot(x-l[0],y-l[1])<2) return;
+  ovCur.p.push([x,y]); octx.lineTo(x,y); octx.stroke();
+});
+ov.addEventListener('pointerup',()=>{ ovDrawing=false; ovCur=null; });
+ov.addEventListener('pointercancel',()=>{ ovDrawing=false; ovCur=null; });
+$('bDrawOn').addEventListener('click',()=>{
+  const on=!ov.classList.contains('on');
+  ov.classList.toggle('on',on); $('bDrawOn').classList.toggle('on',on);
+  if(!on) clearOverlay();
+});
+// 把涂鸦单独渲染到白纸上 —— 这才是送给 describeSketch 的东西
+function overlayAsSketch(){
+  if(!ovStrokes.length) return {png:'',json:null};
+  const c=document.createElement('canvas'); c.width=c.height=512;
+  const g=c.getContext('2d');
+  g.fillStyle=SK_BG; g.fillRect(0,0,512,512);
+  g.lineCap='round'; g.lineJoin='round';
+  for(const s of ovStrokes){
+    g.strokeStyle=s.c; g.lineWidth=s.w; g.beginPath();
+    s.p.forEach(([x,y],i)=> i? g.lineTo(x,y) : g.moveTo(x,y));
+    if(s.p.length===1) g.lineTo(s.p[0][0],s.p[0][1]);
+    g.stroke();
+  }
+  return {png:c.toDataURL('image/png'), json:{w:512,h:512,bg:SK_BG,strokes:ovStrokes}};
+}
+
+// ============================================================
+//  麦克风：四处入口走同一个开关，状态一起翻
+// ============================================================
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null, recording=false, finalText='';
+const MICS=['bMic','bMic153','bMic146','bMic14','bMic150'];
+function micPaint(on){
+  for(const id of MICS){ const el=$(id); if(el) el.classList.toggle('rec',on); }
+  for(const id of ['micCap','micCap146']){
+    const el=$(id); if(!el) continue;
+    el.textContent = on?t('listening'):t('pressTell'); el.classList.toggle('rec',on);
+  }
+}
+function toggleMic(){
+  if(!SR){ note(t('micNo')); return; }
+  if(recording){ try{ rec&&rec.stop(); }catch(_){} return; }
+  rec=new SR(); rec.lang='zh-CN'; rec.interimResults=true; rec.continuous=true;
+  finalText='';
+  shutUp();                                   // ⚠️ 互锁：先掐掉正在播的语音
+  recording=true; micPaint(true);
+  const target=micTarget();
+  if(target===dreamEl) dreamEl.value='';
+  rec.onresult=e=>{
+    let interim='';
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const r=e.results[i];
+      if(r.isFinal) finalText+=r[0].transcript; else interim+=r[0].transcript;
+    }
+    const t=micTarget(); if(t) t.value=finalText+interim;   // 实时落进当前那个框
+  };
+  rec.onerror=e=>{ recording=false; micPaint(false); note('语音出错：'+e.error+'（请用 Chrome，并确认代理开着）'); };
+  rec.onend=()=>{ recording=false; micPaint(false); finishListen(finalText.trim()); };
+  try{ rec.start(); }catch(e){ recording=false; micPaint(false); note('麦克风启动失败：'+e.message); }
+}
+// 语音写到哪个框，完全看现在在哪一屏
+function micTarget(){
+  if(screenNow==='s150') return $('answerIn');
+  if(screenNow==='s14') return $('editPrompt');
+  return dreamEl;
+}
+function finishListen(t){
+  if(!t) return;
+  if(screenNow==='s150'){ $('answerIn').value=''; nmSend(t); }
+  // 其余情况文字已经落在框里了，等用户自己点 Finish / Regenerate
+}
+for(const id of MICS){ const el=$(id); if(el) el.addEventListener('click',toggleMic); }
+// Type：稿子上 Type 和下面的 Text 框同时在，所以它不是开关，是「把光标送过去」
+for(const id of ['bType','bType146']) $(id).addEventListener('click',()=>{
+  dreamEl.focus(); dreamEl.scrollIntoView({block:'nearest',behavior:'smooth'});
+});
+dreamEl.addEventListener('focus',()=>{ $('bType').classList.add('on'); $('bType146').classList.add('on'); });
+dreamEl.addEventListener('blur',()=>{ $('bType').classList.remove('on'); $('bType146').classList.remove('on'); });
+
+// ============================================================
+//  13 等待屏
+// ============================================================
+// 图读不出来时不要显示浏览器那个裂图图标 —— 隐形，露出底下的灰底就够了。
+// 捕获阶段监听：img 的 error 不冒泡，只能这样一次性接住全部。
+document.addEventListener('error', e=>{
+  if(e.target && e.target.tagName==='IMG') e.target.classList.add('imgfail');
+}, true);
+
+let toastTimer=null;
+function toast(msg){
+  const t=$('toast'); t.textContent=msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('on'),3600);
+}
+// 13 屏上写在页面里；其他屏用提示条 —— 话说了没人看见等于没说
+function note(msg){
+  $('waitNote').textContent=msg||'';
+  if(msg && screenNow!=='s13') toast(msg);
+}
+function waitOn(msg,next){
+  afterImage=next||'edit';
+  $('waitAct').style.display='none'; $('waitAct').innerHTML='';
+  // 圆恢复成占位（上一轮噩梦可能往里塞过图）
+  $('waitCircle').style.display='flex'; $('waitCircle').style.animation='';
+  $('waitCircle').innerHTML='<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/>'+
+    '<circle cx="9" cy="10" r="1.6"/><path d="M3 17l5-5 4 4 3-3 6 6"/></svg>';
+  $('waitTags').innerHTML='<i></i><i></i><i></i><i></i>';   // 回到灰条
+  note(msg||'');
+  saidStart(dreamEl.value.trim() || originalDream);          // 等的时候读他刚说的话
+  go('s13');
+}
+// 分析回来了：把 JSON 里那些关键词【真的摆出来】。
+// 分析和出图是同一次请求，所以这里是"图已经在手上、先让人看一眼读到了什么"，
+// 停一拍再走 —— 不额外调用、不额外等待。
+// 把一段话切成句子。
+// 【只在句末断】逗号处也断的话，英文会碎成 "I could breathe," 这种半句 ——
+// 读起来像卡带，不像在读自己说的话。只有整句太长了才在逗号处再断一次。
+function sentences(text){
+  const parts=String(text||'')
+    .split(/(?<=[。！？!?…])\s*|(?<=\.)\s+/)
+    .map(x=>x.trim()).filter(Boolean);
+  const out=[];
+  for(let x of parts){
+    while(x.length>92){                       // 太长的句子拆一次，找最靠后的逗号
+      const cut=Math.max(x.lastIndexOf('，',92), x.lastIndexOf(', ',92));
+      if(cut<24) break;
+      out.push(x.slice(0,cut+1).trim());
+      x=x.slice(cut+1).trim();
+    }
+    if(x) out.push(x);
+  }
+  // 太短的并进上一句，免得蹦出单个词
+  const merged=[];
+  for(const x of out){
+    if(merged.length && x.length<12) merged[merged.length-1]+=' '+x; else merged.push(x);
+  }
+  return merged.slice(0,12);
+}
+let saidTimer=null;
+function saidStart(text){
+  const box=$('saidBox'); box.innerHTML='';
+  clearInterval(saidTimer); saidTimer=null;
+  const parts=sentences(text);
+  if(!parts.length) return;
+  let i=0;
+  const step=()=>{
+    if(i>=parts.length) i=0;                 // 说完再从头，等多久都有东西看
+    box.querySelectorAll('p').forEach(el=>{ el.classList.remove('on'); el.classList.add('dim'); });
+    const p=document.createElement('p');
+    p.textContent=parts[i++];
+    box.appendChild(p);
+    // 只留最近两句，多了会把页面撑长
+    while(box.children.length>2) box.removeChild(box.firstChild);
+    requestAnimationFrame(()=>p.classList.add('on'));
+  };
+  step();
+  saidTimer=setInterval(step, 3400);
+}
+function saidStop(){ clearInterval(saidTimer); saidTimer=null; $('saidBox').innerHTML=''; }
+
+const TAG_HOLD=1600;
+function showAnalysis(data){
+  const words=[];
+  const m=moodOf(data.valence);
+  if(m!=='unknown') words.push(MOOD_LABEL[m]);
+  if(data.setting && data.setting!=='unclear') words.push(data.setting);
+  for(const e of (data.entities||[])) if(e&&e.name) words.push(e.name);
+  for(const t of (data.tags||[])) words.push(t);
+  const box=$('waitTags');
+  if(!words.length){ box.innerHTML='<i></i><i></i>'; return TAG_HOLD/2; }
+  box.innerHTML=words.slice(0,8).map((w,i)=>
+    '<span style="animation-delay:'+(i*0.09)+'s">'+esc(w)+'</span>').join('');
+  return TAG_HOLD;
+}
+// 【必须有出口】13 上一个按钮都没有，供应商挂了就是死路
+function waitError(msg,retry){
+  saidStop();
+  $('waitCircle').style.display='none';
+  note(t('errPrefix')+msg);
+  const box=$('waitAct'); box.innerHTML=''; box.style.display='flex';
+  const b=document.createElement('button'); b.textContent=t('retry');
+  b.onclick=()=>{ box.style.display='none'; retry(); };
+  const b2=document.createElement('button'); b2.className='again'; b2.textContent=t('backEdit');
+  b2.onclick=()=>go('s12');
+  box.appendChild(b); box.appendChild(b2);
+}
+
+// ============================================================
+//  生成
+// ============================================================
+async function generateDream(){
+  const dream=dreamEl.value.trim();
+  if(!dream){ go('s12'); dreamEl.focus(); return; }
+  closeJourney('abandoned');                  // 开新梦 = 上一个未收藏的旅程到此为止
+  exitNightmare(); hideMorph();
+  const sid=latStart('generate');
+  const sketch = sketchInked ? sketchEl.toDataURL('image/png') : '';   // 画了才送
+  latSet('b_sketch_upload', sketch?Math.round(sketch.length*0.75):0);
+  const digest=memoryDigest();
+  waitOn(sketch?t('genWaitSk'):t('genWait'),'edit');
+  try{
+    const tReq=performance.now();
+    const r=await fetch('/generate',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({dream, sketch, sketchJson:(sketch?sketchJSON():null), style:chosenStyle, digest, sid})});
+    const data=await r.json();
+    latMark('t_wait',tReq); latFromResourceTiming('/generate');
+    if(!r.ok) throw new Error(data.error||'生成失败');
+    // 把机器读到的构图亮出来：读错了你才知道要改哪笔
+    $('sketchRead').textContent = data.layout ? '机器把你的草图读成：'+data.layout
+      : (sketch?'（草图没读出明确构图，这次按文字生成）':'');
+    sketchDirty=false;
+    originalDream=dream; reviseHistory=[]; currentLayout=data.layout||'';
+    currentEcho=data.echo||''; currentSeed=(data.seed??null);
+    currentEntities=(data.entities||[]); currentLang=(data.language||'zh');
+    currentSetting=(data.setting||''); currentIntensity=(data.intensity??null);
+    currentValence=(data.valence??null); currentTags=(data.tags||[]);
+    currentDreamId=(data.dreamId||null);
+    nmTurnsUsed=0; nmImgRound=0; nmSeenImg=null; nmImageNote='';
+    journey={t0:Date.now(), style:data.style, nightmare:!!data.isNightmare, sketch:!!sketch,
+      rounds:0, revises:0, via:null, anim:false, morph:false, seed:(data.seed??null),
+      valence:(data.valence??null), intensity:(data.intensity??null),
+      darkness:(data.darkness??null), useNightmareStyle:(data.useNightmareStyle??null),
+      reflect: data.reflection ? (data.reflection.redone?'redo':(data.reflection.pass?'pass':'kept')) : null};
+    currentStyle=data.style; currentScene=data.scene||''; reviseCount=0;
+    currentSeries=newSeriesId();
+    latSet('b_img_download', Math.round((data.image||'').length*0.75));
+    lastBaseImageURL=data.image;
+    latMark('t_visitor');
+    if(window.__shakeAt){ latSet('t_visitor_shake', performance.now()-window.__shakeAt); window.__shakeAt=null; }
+    latEnd({style:data.style, nightmare:!!data.offerChatGuide, sketch:!!sketch,
+      t_server_total:data.seg?.t_server_total ?? null});
+    saidStop();                               // 图到了，话读到这为止
+    const hold=showAnalysis(data);            // 先把读到的关键词摆出来
+    note(t('readThese'));
+    if(data.offerChatGuide){
+      // 【破例】噩梦时 13 屏出一颗按钮：agency 就在这一下点击上。
+      // 好梦仍然自动跳，13 仍然是纯等待页。
+      nmDreamId=currentDreamId;
+      setTimeout(()=>offerNightmare(data.opener), hold);
+    }else{
+      setTimeout(()=>{
+        toEdit(data.image);
+        speak(T('spCanChange'));              // 念的是「你现在可以做什么」，不是「图好了」
+      }, hold);
+    }
+  }catch(e){ waitError(e.message, generateDream); }
+}
+
+function toEdit(imgURL){
+  pendingApproveImg=imgURL;
+  $('editImg').src=imgURL;
+  clearOverlay(); ov.classList.remove('on'); $('bDrawOn').classList.remove('on');
+  $('editPrompt').value='';
+  if(currentEcho){ $('echo').textContent='🔮 '+currentEcho; $('echo').style.display='block'; speak(currentEcho); }
+  else $('echo').style.display='none';
+  go('s14');
+}
+
+// ============================================================
+//  Regenerate：有字按字改；空着 = 中等力度摇一下
+//  硬件摇动仍按真实力度分三档（SHAKE_CUT 在 kaleido.js，只有那一处）
+// ============================================================
+async function regenerate(tier){
+  if(!lastBaseImageURL) return;
+  const advice=$('editPrompt').value.trim();
+  const ovSk=overlayAsSketch();
+  const mode = advice||ovSk.png ? 'revise' : 'shake';
+  const tierNow = (mode==='shake') ? (Number.isInteger(tier)?tier:1) : null;
+  await reviseImage(advice, mode, ovSk, tierNow);
+}
+// 画廊里的图是 /image/<id> 这种【相对路径】，而 /revise 会把它原样转给出图供应商
+// 做图生图 —— 人家要的是 data URL 或公网地址，收到相对路径就报 invalid url。
+// 在这一个入口统一转，continue / regenerate / shake / resolve 四条路一起管住。
+async function ensureDataURL(u){
+  if(!u || u.startsWith('data:')) return u;
+  const r=await fetch(u);
+  if(!r.ok) throw new Error('这张图读不出来（可能文件已丢失，或当前身份和它对不上）');
+  const b=await r.blob();
+  return await new Promise((res,rej)=>{
+    const fr=new FileReader(); fr.onload=()=>res(fr.result); fr.onerror=()=>rej(new Error('图片解码失败'));
+    fr.readAsDataURL(b);
+  });
+}
+
+async function reviseImage(advice, mode, ovSk, tierNow){
+  if(!lastBaseImageURL) return;
+  ovSk=ovSk||{png:'',json:null};
+  if(mode==='resolve'){
+    if(!nmImgRound) nmFullImg=lastBaseImageURL;   // 只在第一次留底：蜕变首帧永远是那张噩梦原图
+    nmImgRound++;
+  }
+  const sid=latStart(mode==='resolve'?'resolve':(mode==='continue'?'continue':'revise'));
+  try{ lastBaseImageURL=await ensureDataURL(lastBaseImageURL); }
+  catch(e){ waitError(e.message, ()=>reviseImage(advice,mode,ovSk,tierNow)); return; }
+  latSet('b_in_upload', Math.round((lastBaseImageURL||'').length*0.75));
+  latSet('b_sketch_upload', ovSk.png?Math.round(ovSk.png.length*0.75):0);
+  waitOn(mode==='resolve'?t('resolveWait'):mode==='continue'?t('contWait')
+        :mode==='shake'?t('shakeWait'):t('reviseWait'), mode==='resolve'?'reframe':'edit');
+  try{
+    const tReq=performance.now();
+    const r=await fetch('/revise',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({sid, style:currentStyle, scene:currentScene, image:lastBaseImageURL, advice, mode,
+        sketch:ovSk.png, sketchJson:ovSk.json, seed:currentSeed,
+        turnsUsed:nmTurnsUsed, imgRound:nmImgRound, intensity:currentIntensity, shakeTier:tierNow,
+        dream:originalDream||'', series:currentSeries, morphFromId:(mode==='resolve'?nmDreamId:null),
+        chat:(mode==='resolve'?nmHistory.slice():null), chatRounds:(mode==='resolve'?nmRounds:null),
+        priorEdits:(mode==='resolve'?reviseHistory.map(h=>h.advice).filter(Boolean):[])})});
+    const data=await r.json();
+    latMark('t_wait',tReq); latFromResourceTiming('/revise');
+    if(!r.ok) throw new Error(data.error||'处理失败');
+    // act → 观察：改前改后各缩到 512 送去核查。只记录，不等结果、不看结果
+    if(mode==='resolve' && advice){
+      const before=lastBaseImageURL;
+      Promise.all([downscale(before,512),downscale(data.image,512)]).then(([b,a])=>
+        fetch('/verify-edit',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({before:b, after:a, instruction:advice, imgRound:nmImgRound,
+            tier:data.resolveTier||'', warmth:(data.resolveWarmth??null), intensity:currentIntensity})})
+      ).catch(()=>{});
+    }
+    if(ovSk.png) $('sketchRead').textContent = data.layout ? '机器把你画的读成：'+data.layout : '';
+    if(mode==='continue'){ originalDream=advice; reviseHistory=[]; }
+    else reviseHistory.push({advice:advice||'', layout:data.layout||''});
+    if(data.layout) currentLayout=data.layout;
+    if(data.seed!=null) currentSeed=data.seed;
+    if(data.dreamId) currentDreamId=data.dreamId;      // 修订出的是新的一行
+    latSet('b_img_download', Math.round((data.image||'').length*0.75));
+    latMark('t_visitor'); latEnd({mode:mode||'revise', t_server_total:data.seg?.t_server_total ?? null});
+    currentScene=data.scene||currentScene;
+    lastBaseImageURL=data.image;
+    if(mode==='resolve'){
+      reviseCount++; if(journey){ journey.revises=reviseCount; journey.morph=true; }
+      showReframe(data.image);
+    }else{
+      if(mode!=='continue'){ reviseCount++; if(journey) journey.revises=reviseCount; }
+      else journey={t0:Date.now(), style:currentStyle, nightmare:false, sketch:false, rounds:0,
+        revises:0, via:null, anim:false, morph:false, reflect:null, continued:true};
+      toEdit(data.image);
+      speak(reviseCount<3?T('spChanged'):T('spCanChange'));
+    }
+  }catch(e){ waitError(e.message, ()=>reviseImage(advice,mode,ovSk,tierNow)); }
+}
+$('bRegen').addEventListener('click',()=>regenerate(1));
+
+// ============================================================
+//  噩梦：13 屏那颗按钮 → 150 对话
+// ============================================================
+function offerNightmare(opener){
+  saidStop();
+  // 【如实显示】那句话说的是"已经如实画下来了"，所以这张图必须看得见 ——
+  // 让人一边看着它一边决定要不要聊，这一下选择才有分量。
+  $('waitCircle').style.display='flex';
+  $('waitCircle').innerHTML='<img src="'+esc(lastBaseImageURL)+'" alt="这个梦的图"'+
+    ' style="width:100%;height:100%;object-fit:cover;border-radius:50%">';
+  $('waitCircle').style.animation='none';
+  // i18n 里那句带「（左）」——那是旧的两格布局，这一屏没有左右。
+  // 【不改 i18n.js】它和 kaleidoscope.html 共用，改了那边的文案也会跟着变。
+  note(t('nmMust'));
+  const box=$('waitAct'); box.innerHTML=''; box.style.display='flex';
+  const b=document.createElement('button');
+  b.textContent=TL(currentLang,'nmOffer');
+  b.onclick=()=>enterNightmare(opener);
+  const b2=document.createElement('button'); b2.className='again'; b2.textContent=t('noChat');
+  // 【不点也要记】提供了对话入口但没点开 → chat_rounds=0。
+  // 没有这个 0，「有多少人点开了对话」就永远算不出来（分母缺失）。
+  b2.onclick=()=>{ markChatNotOpened(); toEdit(lastBaseImageURL); };
+  box.appendChild(b); box.appendChild(b2);
+  speak(TL(currentLang,'nmOffer'));           // 听不到就等于这个选项对他不存在
+}
+function markChatNotOpened(){
+  if(!currentDreamId || nmRounds>0) return;
+  try{ fetch('/gallery/'+currentDreamId+'/chat',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({chat:[],chatRounds:0})}); }catch(_){}
+}
+function bub(role,text){
+  const d=document.createElement('div');
+  d.className='bub '+(role==='assistant'?'ai':role==='user'?'me':'sys');
+  d.textContent=text;
+  $('bubbles').appendChild(d);
+  const b=document.querySelector('#s150 .body'); b.scrollTop=b.scrollHeight;
+  if(role==='assistant') speak(text);         // 向导的每一句都念（用户自己说的不念）
+  return d;
+}
+function enterNightmare(opener){
+  nmMode=true; nmHistory=[{role:'assistant',content:opener}]; nmRounds=0; nmDream=originalDream;
+  // 【没有中途退出】噩梦一定要聊完 —— 只留一张噩梦图是半个作品。想走的人关掉页面就行。
+  $('bubbles').innerHTML=''; nmPendingText=null;
+  go('s150');
+  bub('assistant',opener);
+}
+function exitNightmare(){ nmMode=false; }
+async function nmSend(text,isRetry){
+  // 【失败不能吃额度】先只显示在界面上，成功了才提交进 history 和轮数
+  if(!isRetry) bub('user',text);
+  nmPendingText=text;
+  const roundNo=nmRounds+1;
+  const imgChanged=!!lastBaseImageURL && lastBaseImageURL!==nmSeenImg;   // 只在图变过的那一轮附图
+  const sid=latStart(imgChanged?'chat_img':'chat_text');
+  const shot=imgChanged? await downscale(lastBaseImageURL,512) : '';
+  latSet('b_chat_upload', shot?Math.round(shot.length*0.75):0);
+  latMark('t_downscale');
+  const sendHistory=[...nmHistory,{role:'user',content:text}];
+  const attempt=async ms=>{
+    const r=await fetch('/nightmare-chat',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({dream:nmDream, history:sendHistory, finalRound:roundNo>=5, echo:currentEcho,
+        language:currentLang, entities:currentEntities, image:shot, imageNote:nmImageNote, sid}),
+      signal:AbortSignal.timeout(ms||60000)});
+    const d=await r.json();
+    if(!r.ok) throw new Error(d.error||'对话失败');
+    return d;
+  };
+  // 【等待必须看得见】"正在等"和"坏了"不能长得一模一样
+  const think=bub('assistant','…'); think.style.opacity='.55';
+  let dots=1; const tick=setInterval(()=>{ dots=dots%3+1; think.textContent='…'.repeat(dots); },500);
+  let d=null,lastErr=null;
+  for(let i=0;i<2&&!d;i++){
+    try{ d=await attempt(i===0?35000:60000); }     // 第一次给 35 秒，失败得快一点才好补救
+    catch(e){ lastErr=e; if(i===0){ think.textContent=T('nmSlow'); await new Promise(r=>setTimeout(r,1200)); } }
+  }
+  clearInterval(tick); think.remove();
+  try{
+    if(!d) throw lastErr||new Error('未知错误');
+    nmHistory.push({role:'user',content:text});
+    nmHistory.push({role:'assistant',content:d.reply});
+    nmRounds=roundNo; nmPendingText=null;
+    if(imgChanged) nmSeenImg=lastBaseImageURL;
+    if(d.imageNote) nmImageNote=d.imageNote;
+    bub('assistant',d.reply);
+    latMark('t_turn'); latEnd({saw_image:imgChanged, round:nmRounds});
+    if(journey){ journey.rounds=nmRounds; if(d.resolved) journey.via = nmRounds>=5?'proposal':'user'; }
+    if(d.resolved && d.editInstruction){
+      exitNightmare();
+      nmTurnsUsed=nmRounds;
+      await reviseImage(d.editInstruction,'resolve',null,null);
+    }
+  }catch(e){
+    // 【说实话】不要说「走神了」——那让人以为是自己没说清楚
+    console.error('噩梦对话失败',e);
+    const why=/timed out|aborted/i.test(e.message)?'等太久了':'连接断了';
+    bub('assistant','（'+why+'，刚才那句没送出去。你的话还在，点下面重试就行——这一轮不算数。）');
+    const d2=document.createElement('div'); d2.className='choice';
+    const rb=document.createElement('button'); rb.textContent='↻ 重试刚才那句';
+    rb.onclick=()=>{ d2.remove(); nmSend(nmPendingText,true); };
+    d2.appendChild(rb); $('bubbles').appendChild(d2);
+  }
+}
+function sendAnswer(){
+  const t=$('answerIn').value.trim();
+  if(!t) return;
+  $('answerIn').value=''; nmSend(t);
+}
+$('answerIn').addEventListener('keydown',e=>{ if(e.key==='Enter') sendAnswer(); });
+
+// ---------- 151：蜕变 + 新故事 + 改了什么 ----------
+let mpTimer=null;
+function mpCycle(){
+  const top=$('mpTop');
+  top.style.transition='none'; top.style.opacity='1';
+  // 不用 rAF：页面在后台会被冻结，溶解就永远启动不了
+  setTimeout(()=>{ top.style.transition='opacity 3.5s ease-in-out';
+    setTimeout(()=>{ top.style.opacity='0'; },900); },60);
+}
+function hideMorph(){ clearInterval(mpTimer); mpTimer=null; }
+function showReframe(resolveURL){
+  $('mpBase').src=resolveURL; $('mpTop').src=nmFullImg||resolveURL;
+  clearInterval(mpTimer); mpCycle(); mpTimer=setInterval(mpCycle,7000);   // 0.9 噩梦 + 3.5 溶解 + 2.6 停在解法
+  // new story = 把这个梦【重讲一遍】，以用户自己说出的结局收尾（/retell）。
+  // 先把他的原话摆上去顶着 —— 重讲要跑两三秒，这期间不能是空的；
+  // 而且重讲一旦失败，留在屏幕上的仍然是他自己的话，不会变成机器编的。
+  const mine=nmHistory.filter(m=>m.role==='user').map(m=>m.content).filter(Boolean);
+  $('newStory').textContent = mine.length ? mine[mine.length-1] : t('noEnding');
+  if(mine.length){
+    fetch('/retell',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({dream:originalDream||nmDream, chat:nmHistory, language:currentLang})})
+      .then(r=>r.json())
+      .then(d=>{ if(d && d.story) $('newStory').textContent=d.story; })
+      .catch(e=>console.warn('重讲失败，保留原话',e));
+  }
+  go('s151');
+}
+$('morph').addEventListener('click',()=>{ clearInterval(mpTimer); mpCycle(); mpTimer=setInterval(mpCycle,7000); });
+
+// ============================================================
+//  收藏 / 进万花筒
+// ============================================================
+async function saveCurrent(){
+  if(!lastBaseImageURL) return false;
+  if(!currentDreamId){ note('这张图还没有在服务端建档（可能生成时没带上身份），无法收藏'); return false; }
+  try{
+    // 标签重新存回去：/gallery/:id/save 一直接受 tags，前端当年只是不再传了
+    const r=await fetch('/gallery/'+currentDreamId+'/save',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({scene:currentScene||'', tags:currentTags||[]})});
+    const d=await r.json();
+    if(!r.ok) throw new Error(d.error||'收藏失败');
+    pendingApproveImg=null; closeJourney('approved');
+    if(nmDreamId && nmRounds===0) markChatNotOpened();
+    await loadDiary();
+    return true;
+  }catch(e){ note('收藏失败：'+e.message); return false; }
+}
+// Enter Kaleidoscope = 原来的「收藏」：既是批准（万花筒才展开），也是入库
+$('bEnterKal').addEventListener('click',async()=>{
+  const ok=await saveCurrent();
+  if(ok) enterKaleidoscope(lastBaseImageURL);
+});
+function enterKaleidoscope(url){
+  const im=new Image();
+  im.onload=()=>{ stageK.setImage(im); shareImg(url); };
+  im.src=url;
+  hideMorph();
+  go('s15'); stageK.resize();
+}
+$('bFinish151').addEventListener('click',async()=>{
+  await saveCurrent(); hideMorph();
+  enterKaleidoscope(lastBaseImageURL);      // 解法图进万花筒，不是直接回画廊
+});
+$('bFinish15').addEventListener('click',()=>go('s16'));
+
+// ============================================================
+//  ESP32 / 摇一摇：网页和硬件走【同一条路】
+//  摇一摇现在就是 Regenerate —— 但硬件仍按真实力度分三档
+// ============================================================
+let sensorSocket=null, shownURL=null;
+function shareImg(u){ shownURL=u; try{ if(sensorSocket&&sensorSocket.readyState===1) sensorSocket.send('IMG:'+u); }catch(_){} }
+function shareRot(){ try{ if(sensorSocket&&sensorSocket.readyState===1) sensorSocket.send('RTW:'+twistTarget); }catch(_){} }
+const STEPS_PER_REV=15;                        // 编码器转一圈的格数（手感不对就调这个数）
+function onShake(msg){
+  window.__shakeAt=performance.now();
+  const k=shakeKickFromMsg(msg);               // 摇的瞬间就要有反应，不等生成结果
+  if(recording){ toggleMic(); return; }
+  if(screenNow==='s14' && lastBaseImageURL){
+    $('editWrap').classList.remove('shook'); void $('editWrap').offsetWidth;
+    $('editWrap').classList.add('shook');
+    regenerate(k.tier);
+  }else if(screenNow==='s12'||screenNow==='s153'||screenNow==='s146'){
+    if(dreamEl.value.trim()) submitFinish();
+  }
+}
+function connectSensors(){
+  let s;
+  try{ s=new WebSocket('ws://'+location.host); }catch(_){ return; }
+  sensorSocket=s;
+  s.onmessage=e=>{
+    const m=(e.data||'').toString().trim();
+    if(m.indexOf('SHAKE')===0){ onShake(m); }  // 兼容裸 "SHAKE" 与带力度的 "SHAKE:23.4"
+    else if(m.startsWith('ROT:')){
+      const n=parseInt(m.slice(4),10);
+      if(!isNaN(n)){ twistTarget=-n*(2*Math.PI/STEPS_PER_REV); shareRot(); }
+    }else if(m==='MIC'){ toggleMic(); }
+    else if(m==='SAVE'){ if(screenNow==='s14') $('bEnterKal').click(); }
+    else if(m==='HELLO'){ if(shownURL) s.send('IMG:'+shownURL); shareRot(); }
+  };
+  s.onclose=()=>setTimeout(connectSensors,2000);  // 断了自动重连
+  s.onerror=()=>s.close();
+}
+connectSensors();
+
+// ============================================================
+//  导航
+// ============================================================
+$('b152Back').addEventListener('click',()=>go('s11'));
+$('b12Back').addEventListener('click',()=>go('s152'));
+$('b153Back').addEventListener('click',()=>go('s12'));
+$('b146Back').addEventListener('click',()=>go('s143'));
+$('b14Back').addEventListener('click',()=>go('s16'));
+$('b15Back').addEventListener('click',()=>go('s14'));
+$('b16Back').addEventListener('click',()=>go('s11'));
+$('b17Back').addEventListener('click',()=>go('s11'));
+$('b143Back').addEventListener('click',()=>go(lastDiaryView));
+$('b147Back').addEventListener('click',()=>go('s11'));
+$('b149Back').addEventListener('click',()=>go(lastDiaryView));
+$('b148Back').addEventListener('click',()=>go('s11'));
+$('bSketch').addEventListener('click',()=>go('s153'));
+$('bSketch146').addEventListener('click',()=>go('s153'));
+$('bFinish12').addEventListener('click',()=>submitFinish());
+$('bFinish153').addEventListener('click',()=>submitFinish());
+$('bFinish146').addEventListener('click',()=>{
+  const t=dreamEl.value.trim();
+  if(!t){ dreamEl.focus(); return; }
+  reviseImage(t,'continue',null,null);
+});
+function submitFinish(){
+  if(!dreamEl.value.trim()){ go('s12'); dreamEl.focus(); return; }
+  generateDream();
+}
+// 视图开关 16 ⇄ 17
+let lastDiaryView='s16';
+$('vs16').addEventListener('click',()=>{ lastDiaryView='s17'; renderCalendar(); go('s17'); });
+$('vs17').addEventListener('click',()=>{ lastDiaryView='s16'; renderCards(); go('s16'); });
+// 底部 tab：Home → 11 · New Dream → 152 · Profile → 148
+for(const host of ['tabs11','tabs16','tabs17','tabs143','tabs147','tabs148','tabs149']){
+  $(host).innerHTML =
+    '<button class="tab live" data-t="home"><span class="dot"></span><span data-a="home">Home</span></button>'+
+    '<button class="tab live" data-t="new"><span class="dot">+</span><span data-a="newDream">New Dream</span></button>'+
+    '<button class="tab live" data-t="me"><span class="dot"></span><span data-a="profile">Profile</span></button>';
+  $(host).querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{
+    if(b.dataset.t==='home') go('s11');
+    else if(b.dataset.t==='me') go('s148');
+    else{
+      closeJourney('abandoned');
+      dreamEl.value=''; clearSketch(); continuingFrom=null;
+      go('s152');                    // New Dream 从选画风开始
+    }
+  }));
+}
+
+// ============================================================
+//  11 Home
+// ============================================================
+function renderHome(){
+  const h=new Date().getHours();
+  $('hiWord').textContent = h<12?t('hiM') : h<18?t('hiA') : t('hiE');
+  $('hiName').textContent = pf.name || t('namePrompt');
+  $('hiName').classList.toggle('unset', !pf.name);
+  $('todayBadge').textContent = fmtLong(Date.now());
+  $('growthTitle').textContent = (pf.name||'') + t('growth');
+  // 最近那个梦当背景。没有梦就把这两层撤掉，空状态本来就该是空的
+  const card=$('askCard');
+  card.querySelectorAll('.bg,.scrim').forEach(el=>el.remove());
+  const newest=diary.slice().sort((a,b)=>(b.t||0)-(a.t||0))[0];
+  if(newest && newest.img){
+    const bg=document.createElement('span'); bg.className='bg';
+    bg.style.backgroundImage='url("'+newest.img+'")';
+    const sc=document.createElement('span'); sc.className='scrim';
+    card.prepend(sc); card.prepend(bg);
+  }
+  paintAvatars();
+  const recent=diary.slice().sort((a,b)=>(b.t||0)-(a.t||0)).slice(0,6);
+  $('homeStrip').innerHTML = recent.length
+    ? recent.map(d=>'<div class="it" data-id="'+esc(d.id)+'"><p>'+esc(shortDay(d.t))+'</p>'+
+        '<div class="sq"><img src="'+esc(d.img)+'" loading="lazy" alt=""></div></div>').join('')
+    : '<p class="hint">'+t('noDream')+'</p>';
+  $('homeStrip').querySelectorAll('.it').forEach(b=>b.addEventListener('click',()=>{
+    lastDiaryView='s16'; openDetail(b.dataset.id);
+  }));
+  // 小图：三档占比，和 147 是同一份数据
+  const s=emoStats();
+  $('growthMini').innerHTML = s.total
+    ? [['sweet',s.sweet],['anxious',s.anxious],['nightmare',s.nightmare]]
+        .map(([k,n])=>'<i style="width:'+Math.max(12,Math.round(n/s.total*100))+'%;background:'+EMO_COLOR[k]+'"></i>').join('')
+    : '<i></i><i></i><i></i>';
+}
+function shortDay(t){
+  if(!t) return '';
+  const d=new Date(t), n=new Date();
+  const same=d.toDateString()===n.toDateString();
+  return same?(LANG==='en'?'Today':'今天'):(d.getMonth()+1)+'/'+d.getDate();
+}
+$('bNewFromHome').addEventListener('click',()=>{
+  closeJourney('abandoned'); dreamEl.value=''; clearSketch(); continuingFrom=null; go('s152');
+});
+$('bSeeAll').addEventListener('click',()=>{ lastDiaryView='s16'; renderCards(); go('s16'); });
+$('bReport').addEventListener('click',()=>go('s147'));
+$('bKalFromHome').addEventListener('click',()=>{
+  const d=diary.slice().sort((a,b)=>(b.t||0)-(a.t||0))[0];
+  if(!d){ toast(t('noBase')); return; }
+  lastBaseImageURL=d.img; currentDreamId=d.id; enterKaleidoscope(d.img);
+});
+
+// ============================================================
+//  147 Growth Report —— 全部用真实历史数据
+// ============================================================
+// sweet 原来是绿的，读起来像「健康」不像「甜」。换成藕粉。
+const EMO_COLOR={sweet:'#efa3c0', anxious:'#e0c98a', nightmare:'#8fa8cf'};
+function emoStats(){
+  const s={sweet:0,anxious:0,nightmare:0,unknown:0,total:0};
+  for(const d of diary){
+    const m=moodOf(d.valence);
+    if(m==='unknown'){ s.unknown++; continue; }
+    s[m]++; s.total++;
+  }
+  return s;
+}
+function renderGrowth(){
+  const s=emoStats();
+  // 环形图：三段弧，按占比分
+  const R=52, C=2*Math.PI*R;
+  let off=0, arcs='';
+  // 稿子上写的是 Sweet Dream / Regular Dream / Nightmare
+  for(const [k,n] of [['sweet',s.sweet],['anxious',s.anxious],['nightmare',s.nightmare]]){
+    const frac=s.total?n/s.total:0;
+    arcs+='<circle cx="70" cy="70" r="'+R+'" fill="none" stroke="'+EMO_COLOR[k]+'" stroke-width="26"'+
+      ' stroke-dasharray="'+(frac*C)+' '+C+'" stroke-dashoffset="'+(-off*C)+'"'+
+      ' transform="rotate(-90 70 70)"></circle>';
+    off+=frac;
+  }
+  $('donut').innerHTML = s.total
+    ? '<svg width="140" height="140" viewBox="0 0 140 140">'+arcs+'</svg>'
+    : '<svg width="140" height="140" viewBox="0 0 140 140"><circle cx="70" cy="70" r="52" fill="none" stroke="#dcdcda" stroke-width="26"/></svg>';
+  const LAB=[['sweet','sweetDream'],['anxious','regularDream'],['nightmare','nightmare']];
+  $('emoBars').innerHTML=LAB.map(([k,l])=>{
+    const n=s[k], pct=s.total?Math.round(n/s.total*100):0;
+    return '<div><p>'+t(l)+'<b>'+n+' · '+pct+'%</b></p>'+
+      '<div class="track"><div class="fill" style="width:'+pct+'%;background:'+EMO_COLOR[k]+'"></div></div></div>';
+  }).join('');
+  renderObservation();
+  // Dream Frequency：最近 6 个月，每月记了几个梦
+  const now=new Date(), buckets=[];
+  for(let i=5;i>=0;i--){
+    const d=new Date(now.getFullYear(),now.getMonth()-i,1);
+    buckets.push({y:d.getFullYear(),m:d.getMonth(),n:0,lab:LANG==='en'?MON[d.getMonth()].slice(0,3):(d.getMonth()+1)+'月'});
+  }
+  for(const d of diary){
+    if(!d.t) continue;
+    const dt=new Date(d.t);
+    const b=buckets.find(x=>x.y===dt.getFullYear()&&x.m===dt.getMonth());
+    if(b) b.n++;
+  }
+  const max=Math.max(1,...buckets.map(b=>b.n));
+  $('freqBars').innerHTML=buckets.map(b=>'<div style="height:'+Math.round(b.n/max*100)+'%" title="'+b.n+' 个梦"></div>').join('');
+  $('freqLabs').innerHTML=buckets.map(b=>'<span>'+b.lab+'<br>'+b.n+'</span>').join('');
+}
+
+// ---------- 那段观察：走 /observe（kid 版 prompt，和旧的 writeReflection 无关）----------
+// 缓存在本地，按【梦的数量 + 语言】做键 —— 梦没变就不重新生成，省一次调用。
+let obsText='';
+function obsKey(){ return 'ds_obs_'+LANG+'_'+diary.length; }
+async function renderObservation(){
+  const box=$('obs');
+  const cached=localStorage.getItem(obsKey());
+  if(cached!==null) obsText=cached;
+  if(obsText){ paintObs(); }
+  else box.innerHTML='<p class="thin">…</p>';
+  if(cached!==null) return;
+  try{
+    const r=await fetch('/observe',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({language:LANG})});
+    const d=await r.json();
+    obsText=d.text||'';
+    try{ localStorage.setItem(obsKey(),obsText); }catch(_){}
+  }catch(e){ console.warn('观察生成失败',e); obsText=''; }
+  paintObs();
+}
+function paintObs(){
+  const box=$('obs');
+  if(!obsText){ box.innerHTML='<p class="thin">'+t('obsNone')+'</p>'; return; }
+  box.innerHTML='<p>'+esc(obsText)+'</p>'+
+    '<button class="play" id="obsPlay" title="'+t('obsPlay')+'" aria-label="'+t('obsPlay')+'">'+
+    '<svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="11" rx="3"/>'+
+    '<path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg></button>';
+  // 念出来：这一段是【内容】，不是状态播报 —— 不看字的人听不到就彻底错过了
+  $('obsPlay').onclick=()=>speak(obsText, LANG);
+}
+
+// ============================================================
+//  148 Profile
+// ============================================================
+function renderProfile(){
+  paintAvatars();
+  $('pfName').value=pf.name||''; $('pfAge').value=pf.age||'';
+  $('notifSw').classList.toggle('on', localStorage.getItem('ds_notif')==='1');
+  $('langNow').textContent=(LANG==='en'?'English':'中文')+' →';
+  $('langSw').classList.toggle('on', LANG==='en');
+}
+$('pfName').addEventListener('input',e=>{ pf.name=e.target.value.trim(); savePf(); });
+$('pfAge').addEventListener('input',e=>{ pf.age=e.target.value.trim(); savePf(); });
+$('notifSw').addEventListener('click',()=>{
+  const on=$('notifSw').classList.toggle('on');
+  localStorage.setItem('ds_notif', on?'1':'0');
+  toast(on?t('notifOff'):'');
+});
+$("bLangRow").addEventListener('click',()=>{ setLang(LANG==='en'?'zh':'en'); renderProfile(); });
+// Privacy：把身份串亮出来。这是这些梦【唯一的钥匙】——
+// 不显示等于没有：换设备或清缓存前没抄走，就再也找不回来了。
+$('bPrivacy').addEventListener('click',()=>{
+  $('sheetIn').innerHTML=
+    '<h4>'+t('idTitle')+'</h4>'+
+    '<p class="hint">'+t('idWarn')+'</p>'+
+    '<code>'+esc(guestId)+'</code>'+
+    '<div class="row"><button id="shCopy">'+t('copy')+'</button>'+
+    '<button id="shReflect">'+t('openFull')+'</button>'+
+    '<button id="shClose">'+t('close')+'</button></div>';
+  $('sheet').classList.add('on');
+  $('shCopy').onclick=async()=>{
+    try{ await navigator.clipboard.writeText(guestId); $('shCopy').textContent=t('copied'); }
+    catch{ $('shCopy').textContent='…'; }
+  };
+  $('shReflect').onclick=()=>{ location.href='/reflect.html'; };
+  $('shClose').onclick=()=>$('sheet').classList.remove('on');
+});
+$('sheet').addEventListener('click',e=>{ if(e.target.id==='sheet') $('sheet').classList.remove('on'); });
+
+// ============================================================
+//  画廊：/gallery（文字/日期/画风/草图）+ /reflect（valence/intensity）按 id 合并
+//  两个都是现成接口，后端一个字没改
+// ============================================================
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function fmtDate(t){ if(!t) return ''; const d=new Date(t),p=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
+const MON=['January','February','March','April','May','June','July','August','September','October','November','December'];
+function fmtLong(t){
+  if(!t) return '';
+  const d=new Date(t);
+  return LANG==='en' ? MON[d.getMonth()]+' '+d.getDate()+', '+d.getFullYear()
+                     : d.getFullYear()+'年'+(d.getMonth()+1)+'月'+d.getDate()+'日';
+}
+// 阈值和代码里的噩梦门共用：NIGHTMARE_VALENCE = -0.3，不另立标准
+function moodOf(v){
+  if(v==null) return 'unknown';
+  if(v < -0.3) return 'nightmare';
+  if(v <= 0.3) return 'anxious';
+  return 'sweet';
+}
+const MOOD_LABEL={nightmare:'Nightmare', anxious:'Anxious', sweet:'Sweet', unknown:'—'};
+const MOOD_BG={nightmare:'var(--m-night)', anxious:'var(--m-anx)', sweet:'var(--m-sweet)', unknown:'var(--soft)'};
+async function loadDiary(){
+  try{
+    const [g,rf]=await Promise.all([
+      fetch('/gallery').then(r=>r.json()).catch(()=>({items:[]})),
+      fetch('/reflect').then(r=>r.json()).catch(()=>({dreams:[]})),
+    ]);
+    // top_motifs 是 profile.js 早就在算的东西（反思页在用），这里直接取现成的
+    try{ profileTop = rf.profile && rf.profile.top_motifs ? JSON.parse(rf.profile.top_motifs) : []; }
+    catch(_){ profileTop=[]; }
+    const mood=new Map((rf.dreams||[]).map(d=>[d.id,d]));
+    diary=(g.items||[]).map(it=>{
+      const m=mood.get(it.id)||{};
+      return {...it, valence:m.valence ?? null, intensity:m.intensity ?? null,
+        setting:m.setting||'', entities:m.entities||[]};
+    });
+    // 【/revise 入库时不写 form_json】所以修订图/解法图那几行没有 valence，
+    // 会掉进「未分析」而不是它本来的那一档。两条补法，都不动后端：
+    //   一、同一个 series 里，没有判定的行继承【最早那一行】的（那才是原梦）
+    //   二、带 morphFrom 的行按定义就是一张噩梦的解法
+    const byT=diary.slice().sort((a,b)=>(a.t||0)-(b.t||0));
+    const seriesV=new Map();
+    for(const d of byT) if(d.series && d.valence!=null && !seriesV.has(d.series)) seriesV.set(d.series,d.valence);
+    for(const d of diary){
+      if(d.valence!=null) continue;
+      if(d.series && seriesV.has(d.series)) d.valence=seriesV.get(d.series);
+      else if(d.morphFrom) d.valence=-0.8;
+    }
+  }catch(e){ console.error('读画廊失败',e); diary=[]; }
+  renderStyleCards(); renderCards(); renderCalendar();
+  if(screenNow==='s11') renderHome();
+}
+
+// ---------- 16 网格 ----------
+// 两排：上面是「这个梦是什么」，下面是【从你自己的梦里长出来的意象】。
+// 情绪那四档去掉了 —— 「一般 / 好梦」对着一堆五岁小孩的梦分不出什么，
+// 真正要紧的分界只有一条：是不是噩梦。剩下的用意象分，具体得多。
+let filterMood='all', filterMotif=null;
+const MOODS=[['all','fAll'],['nightmare','fNight'],['resolved','fResolved']];
+// 一个梦命中某个意象：地点是它，或者意象列表里有它（和反思页 hasMotif 同一套）
+const hasMotif=(d,m)=>!m || d.setting===m || (d.entities||[]).includes(m);
+function matches(d){
+  if(filterMood==='nightmare' && moodOf(d.valence)!=='nightmare') return false;
+  if(filterMood==='resolved'  && !d.morphFrom) return false;
+  return hasMotif(d,filterMotif);
+}
+// 同系列的梦收在一起：画廊里叠成一摞，点进去是系列页
+function groupSeries(list){
+  const by=new Map(), out=[];
+  for(const d of list){
+    const k=d.series||('_solo_'+d.id);
+    if(!by.has(k)){ by.set(k,[]); out.push(k); }
+    by.get(k).push(d);
+  }
+  // 系列内按时间正序（读得出演变）；系列本身按【最新那张】排（改过的梦不该沉回它出生那天）
+  return out.map(k=>by.get(k).sort((a,b)=>(a.t||0)-(b.t||0)))
+    .sort((A,B)=>Math.max(...B.map(d=>d.t||0))-Math.max(...A.map(d=>d.t||0)));
+}
+function card(d,m){
+  return '<button class="dcard" data-id="'+esc(d.id)+'" style="background:'+MOOD_BG[m]+'">'+
+    '<span class="d">'+esc(fmtLong(d.t))+'</span>'+
+    '<span class="pic"><img src="'+esc(d.img)+'" loading="lazy" alt=""></span></button>';
+}
+function renderCards(){
+  // 第一排：是什么样的梦
+  let html='<div class="frow">'+MOODS.map(([k,l])=>
+    '<button data-m="'+k+'"'+(k===filterMood?' class="active"':'')+'>'+t(l)+'</button>').join('')+'</div>';
+  // 第二排：你自己的意象。没有反复出现的意象就不显示这一排
+  const motifs=(profileTop||[]).slice(0,8);
+  if(motifs.length) html+='<div class="frow motifs">'+motifs.map(m=>
+    '<button data-t="'+esc(m.text)+'"'+(m.text===filterMotif?' class="active"':'')+'>'+
+    esc(m.text)+'<i>'+m.count+'</i></button>').join('')+'</div>';
+  $('filters').innerHTML=html;
+  $('filters').querySelectorAll('[data-m]').forEach(b=>b.addEventListener('click',()=>{
+    filterMood=b.dataset.m; renderCards();
+  }));
+  $('filters').querySelectorAll('[data-t]').forEach(b=>b.addEventListener('click',()=>{
+    filterMotif = (filterMotif===b.dataset.t) ? null : b.dataset.t;   // 再点一下取消
+    renderCards();
+  }));
+  const groups=groupSeries(diary.filter(matches));
+  $('cards').innerHTML=groups.map(g=>{
+    const head=g[g.length-1];                     // 一摞里露在最上面的是最新那张
+    const m=moodOf(head.valence);
+    if(g.length===1) return card(head,m);
+    return '<button class="dcard stack" data-series="'+esc(head.series)+'" style="background:'+MOOD_BG[m]+'">'+
+      '<span class="d">'+esc(fmtLong(head.t))+'</span>'+
+      '<span class="pic"><img src="'+esc(head.img)+'" loading="lazy" alt=""></span>'+
+      '<span class="cnt">'+g.length+'</span></button>';
+  }).join('');
+  $('cards').querySelectorAll('.dcard[data-id]').forEach(b=>b.addEventListener('click',()=>openDetail(b.dataset.id)));
+  $('cards').querySelectorAll('.dcard[data-series]').forEach(b=>b.addEventListener('click',()=>openSeries(b.dataset.series)));
+  const none=!groups.length;
+  $('emptyNote').style.display=none?'':'none';
+  $('emptyNote').textContent = diary.length ? t('emptyFilter') : t('emptyAll');
+}
+
+// ---------- 系列页：一条线上的梦横着翻，读得出它怎么变的 ----------
+let seriesNow=null;
+function openSeries(sid){
+  const g=diary.filter(d=>d.series===sid).sort((a,b)=>(a.t||0)-(b.t||0));
+  if(!g.length) return;
+  seriesNow=sid;
+  $('serTitle').textContent=t('seriesN',g.length);
+  $('serStrip').innerHTML=g.map((d,i)=>
+    '<div class="ser-item" data-id="'+esc(d.id)+'">'+
+      '<div class="ser-pic"><img src="'+esc(d.img)+'" alt=""><span class="n">'+(i+1)+'</span></div>'+
+      '<p class="ser-d">'+esc(fmtLong(d.t))+'</p>'+
+      '<p class="ser-t">'+esc(d.dream||'')+'</p>'+
+      // 和单个梦完全一样的三颗，一颗不少
+      '<div class="detail-acts">'+
+        '<button class="primary" data-act="enter" data-id="'+esc(d.id)+'">'+t('enter')+'</button>'+
+        '<button data-act="cont" data-id="'+esc(d.id)+'">'+t('cont')+'</button>'+
+        '<button data-act="del" data-id="'+esc(d.id)+'" style="flex:0 0 62px">'+t('del')+'</button>'+
+      '</div>'+
+    '</div>').join('');
+  // 点图或点原文进详情页；三颗按钮各管各的
+  $('serStrip').querySelectorAll('.ser-pic, .ser-t').forEach(el=>el.addEventListener('click',()=>{
+    openDetail(el.closest('.ser-item').dataset.id);
+  }));
+  $('serStrip').querySelectorAll('[data-act]').forEach(b=>b.addEventListener('click',e=>{
+    e.stopPropagation();
+    const d=diary.find(x=>x.id===b.dataset.id);
+    if(b.dataset.act==='enter') actEnter(d);
+    else if(b.dataset.act==='cont') actContinue(d);
+    // 删完留在系列页上，只剩一张时才退回画廊 —— 那时它已经不是「一条线」了
+    else actDelete(d,()=>{
+      const left=diary.filter(x=>x.series===sid).length;
+      if(left>1) openSeries(sid); else go(lastDiaryView);
+    });
+  }));
+  // 一条线上的梦也要能单独删掉。删完留在系列页上，除非整条线没了
+  $('serStrip').querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',async e=>{
+    e.stopPropagation();
+    if(!confirm(t('delConfirm'))) return;
+    try{
+      const r=await fetch('/gallery/'+b.dataset.del,{method:'DELETE'});
+      const d=await r.json();
+      if(d.error) throw new Error(d.error);
+      await loadDiary();
+      const left=diary.filter(x=>x.series===sid).length;
+      if(left>1) openSeries(sid); else go(lastDiaryView);
+    }catch(err){ toast(t('delFail')+err.message); }
+  }));
+  go('s149');
+}
+
+// ---------- 17 日历 ----------
+let calYear=new Date().getFullYear(), calMonth=new Date().getMonth(), calSel=null;
+function dayKey(t){ const d=new Date(t); return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(); }
+function renderCalendar(){
+  $('mLabel').textContent = LANG==='en' ? MON[calMonth]+' '+calYear : calYear+'年'+(calMonth+1)+'月';
+  const byDay=new Map();
+  for(const d of diary){
+    if(!d.t) continue;
+    const dt=new Date(d.t);
+    if(dt.getFullYear()!==calYear||dt.getMonth()!==calMonth) continue;
+    const k=dayKey(d.t); if(!byDay.has(k)) byDay.set(k,[]); byDay.get(k).push(d);
+  }
+  const first=new Date(calYear,calMonth,1).getDay();
+  const days=new Date(calYear,calMonth+1,0).getDate();
+  const cells=[];
+  for(let i=0;i<first;i++) cells.push('<div></div>');
+  for(let n=1;n<=days;n++){
+    const k=calYear+'-'+(calMonth+1)+'-'+n;
+    const items=byDay.get(k)||[];
+    const sel=(calSel===k)?' sel':'';
+    cells.push('<div class="'+(items.length?'has':'')+sel+'" data-day="'+k+'">'+n+
+      (items.length?'<span class="thumb"><img src="'+esc(items[0].img)+'" loading="lazy" alt=""></span>':'')+'</div>');
+  }
+  $('cal').innerHTML=cells.join('');
+  $('cal').querySelectorAll('.has').forEach(c=>c.addEventListener('click',()=>{
+    calSel=c.dataset.day; renderCalendar();
+  }));
+  const items=calSel?(byDay.get(calSel)||[]):[];
+  $('dayBox').innerHTML = items.length
+    ? items.map(d=>'<div class="dayrow" data-id="'+esc(d.id)+'"><img src="'+esc(d.img)+'" alt="">'+
+        '<div><p class="dd">'+esc(fmtLong(d.t))+'</p></div></div>').join('')
+    : '<p class="hint" style="text-align:center;margin-top:34px">'+t('pickDay')+'</p>';
+  $('dayBox').querySelectorAll('.dayrow').forEach(r=>r.addEventListener('click',()=>openDetail(r.dataset.id)));
+}
+$('mPrev').addEventListener('click',()=>{ calMonth--; if(calMonth<0){calMonth=11;calYear--;} calSel=null; renderCalendar(); });
+$('mNext').addEventListener('click',()=>{ calMonth++; if(calMonth>11){calMonth=0;calYear++;} calSel=null; renderCalendar(); });
+
+// ---------- 143 详情 ----------
+let detailOf=null;
+// 【一套动作，两处用】详情页和系列页共用 —— 抄两份以后一定会漂
+function actEnter(d){
+  if(!d) return;
+  lastBaseImageURL=d.img; currentStyle=d.style||currentStyle;
+  currentScene=d.scene||d.dream||''; currentSeries=d.series||currentSeries;
+  currentDreamId=d.id;
+  if(d.morphFrom) nmFullImg=d.morphFrom;
+  enterKaleidoscope(d.img);
+}
+function actContinue(d){
+  if(!d) return;
+  continuingFrom=d;
+  lastBaseImageURL=d.img; currentStyle=d.style||currentStyle;
+  currentScene=d.scene||d.dream||''; currentSeries=d.series||newSeriesId();
+  currentDreamId=d.id; currentSeed=d.seed??null;
+  originalDream=d.dream||'';
+  $('contImg').src=d.img;
+  $('contText').textContent=String(d.dream||'').slice(0,60);
+  dreamEl.value=''; clearSketch();
+  go('s146');
+}
+// 删除就是真删：整行 + 磁盘上的图片文件，没有软删。所以必须二次确认
+async function actDelete(d, after){
+  if(!d) return;
+  if(!confirm(t('delConfirm'))) return;
+  try{
+    const r=await fetch('/gallery/'+d.id,{method:'DELETE'});
+    const j=await r.json();
+    if(j.error) throw new Error(j.error);
+    await loadDiary();
+    after && after();
+  }catch(e){ toast(t('delFail')+e.message); }
+}
+function openDetail(id){
+  const d=diary.find(x=>x.id===id); if(!d) return;
+  detailOf=d;
+  $('dtImg').src=d.img;
+  $('dtDate').textContent=fmtLong(d.t);
+  $('dtText').textContent=d.dream||t('noText');
+  go('s143');
+}
+$('dtEnter').addEventListener('click',()=>actEnter(detailOf));
+// 删除就是真删：整行 + 磁盘上的图片文件，没有软删。所以必须二次确认。
+$('dtDelete').addEventListener('click',()=>actDelete(detailOf,()=>{ detailOf=null; go(lastDiaryView); }));
+$('dtContinue').addEventListener('click',()=>actContinue(detailOf));
+
+// ============================================================
+//  启动
+// ============================================================
+applyI18n(); paintLang();
+// 切语言【不离开当前屏】—— paintLang 只重画内容，不做任何跳转
+$('langSw').addEventListener('click',()=>{ setLang(LANG==='en'?'zh':'en'); });
+document.addEventListener('langchange',paintLang);
+renderStyleCards();
+renderHome();
+loadDiary();
+</script>
+</body>
+</html>

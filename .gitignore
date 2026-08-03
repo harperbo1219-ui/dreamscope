@@ -25,3 +25,10 @@ data/
 data/backups/
 resolve-shadow.jsonl
 scene-shadow.jsonl
+
+# 交接包：里面有密钥副本和用户数据，绝不上传
+handoff/
+
+# 那个孩子的梦的原文：当作用户数据处理，不进公开仓库（随 data/ 一起单独发）
+evals/dreams-harhar.js
+evals/seed-harhar.mjs
